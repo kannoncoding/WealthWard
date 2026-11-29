@@ -193,6 +193,28 @@ class F05UiTest {
   assertFalse(result.operations.any { it.type == "ADJUSTMENT" })
  }
 
+ @Test fun reconciliationEditPrefillsAndDeletionRequiresConfirmation() {
+  runBlocking {
+   repo.execute(F05Command.Reconcile("review", "a", "2026-11-01", "BOOKED", 49999000L, emptyList()))
+   state.value = repo.snapshot()
+  }
+  open("editReconciliation", "review")
+  ui.onNodeWithContentDescription("Saldo observado (puede ser negativo)").assertTextContains("499990.00")
+  text("Saldo observado (puede ser negativo)", "499980")
+  click("Comparar sin modificar saldo")
+  saved()
+  assertEquals(-2000L, snapshot().reconciliations.single().differenceMinor)
+  open("deleteReconciliation", "review")
+  ui.onNodeWithText("Cancelar").performClick()
+  assertEquals(1, snapshot().reconciliations.size)
+  open("deleteReconciliation", "review")
+  ui.onNodeWithText("Eliminar conciliación").performClick()
+  saved()
+  assertTrue(snapshot().reconciliations.isEmpty())
+  assertTrue(snapshot().operations.isEmpty())
+  assertEquals(50000000L, snapshot().accounts.first { it.id == "a" }.balanceMinor)
+ }
+
  @Test fun independentT04FundsEmergencyWithoutChangingBank() {
   open("reserve"); text("Nombre del propósito", "Reserva original"); text("Monto/Importe a reservar", "460000"); click("Guardar"); saved()
   open("reserve"); text("Nombre del propósito", "Emergencia"); text("Monto/Importe a reservar", "20000"); click("Guardar"); saved()
@@ -203,14 +225,50 @@ class F05UiTest {
   assertEquals(2000000L, account.reserves.first { it.name == "Emergencia" }.minor)
  }
 
+ @Test fun increasingReservedSplitOnCorrectionRequiresConfirmingTheAdditionalUse() {
+  runBlocking {
+   repo.execute(F05Command.FundReserve("food-fund", "a", "food", "Fondo de alimentos", 500))
+   repo.execute(F05Command.Record("food-expense", "a", "EXPENSE", 1000, "2026-02-09", "Comercio", "Alimentos",
+    splits = listOf(ExpenseSplit("Alimentos", 1000, "food"))))
+   repo.execute(F05Command.FundReserve("food-top-up", "a", "food", "Fondo de alimentos", 5000))
+   state.value = repo.snapshot()
+  }
+  open("correct", "food-expense")
+  text("Monto/Importe", "20")
+  text("Monto/Importe del desglose 1", "20")
+  text("Motivo de la corrección", "Importe correcto")
+  val before = snapshot()
+  click("Guardar")
+  ui.onNodeWithText(localized("Confirmar uso de fondos")).assertIsDisplayed()
+  ui.onNodeWithText(localized("Saldo reservado {0}\nMonto a liberar {1}\nReserva restante {2}",
+   money(5000, Currency.CRC), money(1500, Currency.CRC), money(3500, Currency.CRC))).assertIsDisplayed()
+  assertEquals(before, snapshot())
+  ui.onNode(hasText(localized("Confirmar")) and hasAnyAncestor(isDialog())).performClick()
+  saved()
+  val account = snapshot().accounts.first { it.id == "a" }
+  assertEquals(3500L, account.reservedMinor)
+  assertEquals(49998000L, account.balanceMinor)
+ }
+
  @Test fun t17PartialRefundRestoresOnlyTheConsumedPurpose() {
   open("reserve"); text("Nombre del propósito", "Reserva de alimentos"); text("Monto/Importe a reservar", "460000"); click("Guardar"); saved()
   open("expense"); expense(); click("Añadir desglose")
   text("Categoría del desglose 1", "Alimentos"); text("Monto/Importe del desglose 1", "15000")
   ui.onNodeWithContentDescription("Propósito del desglose 1").performScrollTo().performClick()
   click("Reserva de alimentos")
-  click("Guardar"); saved()
+  val before = snapshot()
+  val dialogTitle = localized("Confirmar uso de fondos")
+  click("Guardar")
+  ui.onNodeWithText(dialogTitle).assertIsDisplayed()
+  ui.onNode(hasText(localized("Cancelar")) and hasAnyAncestor(isDialog())).performClick()
+  ui.onNodeWithText(dialogTitle).assertDoesNotExist()
+  assertEquals(before, snapshot())
+  click("Guardar")
+  ui.onNodeWithText(dialogTitle).assertIsDisplayed()
+  ui.onNode(hasText(localized("Confirmar")) and hasAnyAncestor(isDialog())).performClick()
+  saved()
   val purchase = snapshot().operations.first { it.type == "EXPENSE" }
+  assertEquals(48500000L, snapshot().accounts.first { it.id == "a" }.balanceMinor)
   assertEquals(44500000L, snapshot().accounts.first { it.id == "a" }.reservedMinor)
   open("refund", purchase.id); text("Monto/Importe del reembolso parcial", "5000"); text("Motivo obligatorio", "Devolución verificada")
   click("Confirmo el reembolso y su restitución de reserva"); click("Guardar"); saved()

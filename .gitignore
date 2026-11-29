@@ -94,6 +94,7 @@
 !/app/src/main/java/io/github/kannoncoding/wealthward/data/F07Codec.kt
 !/app/src/androidTest/java/io/github/kannoncoding/wealthward/data/F07PersistenceTest.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/data/F07Savings.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/data/ReserveFunds.kt
 !/app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/F08UiTest.kt
 !/app/src/androidTest/java/io/github/kannoncoding/wealthward/data/F08PersistenceTest.kt
 !/app/src/test/java/io/github/kannoncoding/wealthward/domain/F08ProjectionTest.kt
@@ -117,6 +118,9 @@
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/EnglishCatalog.kt
 !/app/src/main/res/drawable-nodpi/cat_launch_art.png
 !/app/src/main/res/drawable-nodpi/wealthward_logo.png
+!/app/src/main/res/drawable-nodpi/wealthward_launcher_art.png
+!/app/src/main/res/mipmap-anydpi/ic_wealthward_launcher.xml
+!/app/src/main/res/mipmap-anydpi-v26/ic_wealthward_launcher.xml
 !/app/src/main/res/drawable/ic_notification_dollar.xml
 !/app/src/main/res/values-v31/themes.xml
 !/app/src/main/res/font/inter_variable.ttf

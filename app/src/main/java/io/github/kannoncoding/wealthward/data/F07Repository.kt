@@ -25,7 +25,7 @@ class F07Repository(private val db: WealthDatabase) {
         val data = state.commitments()
         val financial = ledger.snapshot()
         val schedule = commitmentInstallments(state, month)
-        val goals = data.f07Rows("goals").map { it.savingGoal() }
+        val goals = data.f07Rows("goals").map { state.editedGoal(it.savingGoal()) }
         val events = data.f07Rows("savingEvents").map { it.savingEvent() }
         val plan = F06Repository(db).snapshot(month)
         val margin = Currency.entries.associateWith { currency ->
@@ -47,7 +47,8 @@ class F07Repository(private val db: WealthDatabase) {
             val monthly = netSavingContributions(data, goal.id, month)
             val accounts = financial.accounts.flatMap { it.reserves }.filter { it.purposeId == savingPurpose(goal.id) && it.minor > 0 }
             val funded = f07Sum(accounts.map { it.minor })
-            val pending = minOf(CommitmentMath.pendingSaving(goal.monthlyMinor, monthly), (goal.targetMinor - funded).coerceAtLeast(0))
+            val pending = if (state.fundIsArchived(savingPurpose(goal.id))) 0 else
+                minOf(CommitmentMath.pendingSaving(goal.monthlyMinor, monthly), (goal.targetMinor - funded).coerceAtLeast(0))
             val available = margin.getValue(goal.currency)
             val attainable = CommitmentMath.attainableSaving(pending, available)
             margin[goal.currency] = available - attainable
@@ -57,20 +58,25 @@ class F07Repository(private val db: WealthDatabase) {
         val items = data.f07Rows("items").map { it.projectItem() }
         val projectPayments = data.f07Rows("projectPayments").map { it.projectPayment() }
         val projects = data.f07Rows("projects").map { row ->
-            val project = row.project()
+            val project = state.editedProject(row.project())
             val projectItems = items.filter { it.projectId == project.id }.map { item ->
                 val payments = projectPayments.filter { it.itemId == item.id }
                 ProjectItemStatus(item, f07Sum(payments.map { netProjectPayment(it.operationId, byOperation) }), payments)
             }
-            ProjectStatus(project, savings.find { it.goal.id == project.goalId }?.fundedMinor ?: 0, projectItems)
+            val fundedMinor = f07Sum(financial.accounts.flatMap { it.reserves }
+                .filter { it.purposeId == project.fundPurpose() }.map { it.minor })
+            ProjectStatus(project, fundedMinor, projectItems)
         }
         val statements = data.f07Rows("statements").map { row ->
             val original = row.creditStatement()
             val extraPayments = data.f07Rows("statementPayments").filter { it.getString("statementId") == original.id }
                 .map { it.getString("operationId") }
             val statement = original.copy(paymentIds = original.paymentIds + extraPayments)
+            val paymentCorrections = financial.operations.filter { it.type in setOf("CREDIT_PAYMENT", "FX_CREDIT_PAYMENT") }
+                .associateBy { it.originalId }
             val cashPaid = f07Sum(statement.paymentIds.map { id ->
-                byOperation.getValue(id).let { if (it.voided) 0L else it.destinationMinor ?: 0L }
+                generateSequence(byOperation.getValue(id)) { paymentCorrections[it.id] }
+                    .last().let { if (it.voided) 0L else kotlin.math.abs(it.destinationMinor ?: 0L) }
             })
             val holdIds = financial.holds.filter { it.accountId == statement.accountId && it.status == "PENDING" }.map { it.id }
             CreditStatementStatus(statement, financial.accounts.first { it.id == statement.accountId }.openingMinor,
@@ -163,6 +169,9 @@ class F07Repository(private val db: WealthDatabase) {
             is F07Command.MoveSaving -> {
                 val event = command.event
                 val goal = data.f07Row("goals", event.goalId).savingGoal()
+                if (state.fundIsArchived(savingPurpose(goal.id)) ||
+                    event.destinationGoalId?.let { state.fundIsArchived(savingPurpose(it)) } == true)
+                    f07Invalid("Archived funds cannot receive new allocations")
                 validateSavingEvent(event, data, dao.accounts())
                 val account = ledger.snapshot().accounts.first { it.id == event.accountId }
                 if (account.openingDate?.let { LocalDate.parse(event.date) < LocalDate.parse(it) } == true) f07Invalid("Event predates account opening")
@@ -176,23 +185,35 @@ class F07Repository(private val db: WealthDatabase) {
                 data.f07Add("savingEvents", savedEvent)
             }
             is F07Command.SaveProject -> data.f07Add("projects", row(command.project, command.requestId))
-            is F07Command.SaveProjectItem -> data.f07Add("items", row(command.item, command.requestId))
-            is F07Command.LinkProjectPayment -> data.f07Add("projectPayments", row(command.payment, command.requestId))
+            is F07Command.SaveProjectItem -> {
+                if (state.fundIsArchived(projectFundId(command.item.projectId))) f07Invalid("Unknown active fund")
+                data.f07Add("items", row(command.item, command.requestId))
+            }
+            is F07Command.LinkProjectPayment -> {
+                val item = data.f07Row("items", command.payment.itemId).projectItem()
+                if (state.fundIsArchived(projectFundId(item.projectId))) f07Invalid("Unknown active fund")
+                data.f07Add("projectPayments", row(command.payment, command.requestId))
+            }
             is F07Command.RecordProjectPayment -> {
                 val item = data.f07Row("items", command.itemId).projectItem()
                 val project = data.f07Row("projects", item.projectId).project()
+                if (state.fundIsArchived(projectFundId(project.id))) f07Invalid("Unknown active fund")
                 val account = ledger.snapshot().accounts.firstOrNull { it.id == command.accountId }
                 if (account == null || account.kind != "CASH" || account.currency != project.currency) f07Invalid("Choose a cash account in the project currency")
-                val purpose = project.goalId?.let(::savingPurpose)
+                val purpose = project.fundPurpose()
                 val funded = account.reserves.find { it.purposeId == purpose }?.minor ?: 0L
-                val reservedPart = minOf(funded, command.minor)
+                val reservedPart = minOf(command.reserveBalanceMinor ?: funded, command.minor)
                 val splits = if (reservedPart > 0) listOf(ExpenseSplit(item.name, reservedPart, purpose)) +
                     listOfNotNull(ExpenseSplit(item.name, command.minor - reservedPart).takeIf { it.minor > 0 }) else emptyList()
+                val confirmedUses = command.reserveBalanceMinor?.takeIf { it > 0L }
+                    ?.let { listOf(ConfirmedReserveUse(purpose, it)) }.orEmpty()
                 ledger.executeCommitment(F05Command.Record(linkId, account.id, "EXPENSE", command.minor,
-                    command.date, project.name, item.name, splits = splits))
+                    command.date, project.name, item.name, splits = splits, confirmedReserveUses = confirmedUses))
                 state = load()
                 data = state.commitments()
-                data.f07Add("projectPayments", row(ProjectPayment(command.requestId, item.id, linkId), command.requestId))
+                val payment = row(ProjectPayment(command.requestId, item.id, linkId), command.requestId)
+                command.reserveBalanceMinor?.let { payment.put("reserveBalanceMinor", it) }
+                data.f07Add("projectPayments", payment)
             }
             is F07Command.SaveStatement -> data.f07Add("statements", row(command.statement, command.requestId))
             is F07Command.LinkStatementPayment -> data.f07Add("statementPayments",

@@ -3,6 +3,8 @@ package io.github.kannoncoding.wealthward.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import io.github.kannoncoding.wealthward.data.projectFundId
+import io.github.kannoncoding.wealthward.data.savingPurpose
 import io.github.kannoncoding.wealthward.domain.*
 
 internal fun debtKindName(kind: DebtKind) = when (kind) {
@@ -106,31 +108,32 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
 }
 
 @Composable internal fun SavingAndProjectCards(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit) {
+ val funds = ledger.funds.filterNot { it.archived }
  Panel {
- Text(localized("Metas de ahorro"), style = MaterialTheme.typography.titleLarge)
- Action(localized("Crear meta de ahorro"), accentText = true) { open("f07goal", "") }
+  Text(localized("Fondos reservados"), style = MaterialTheme.typography.titleLarge)
+  RecordActionGrid(listOf(
+   CompactAction(localized("Crear propósito"), localized("Crear propósito")) { open("reserve", "") },
+   CompactAction(localized("Crear meta de ahorro"), localized("Crear meta de ahorro")) { open("f07goal", "") },
+   CompactAction(localized("Crear proyecto"), localized("Crear proyecto")) { open("f07project", "") },
+  ))
+ }
+ funds.filter { it.kind == ReserveFundKind.PURPOSE }.forEach { fund ->
+  RecordCard(fund.name, buildString {
+   appendLine(localized("Propósito"))
+   appendFundAccounts(fund, ledger)
+  }, reserveFundActions(fund, ledger, open))
+ }
  plan.savings.forEach { status ->
   val goal = status.goal
-  val actions = buildList {
-   add(recordAction(localized("Aportar"), goal.name) { open("f07contribute", goal.id) })
-   if (status.fundedMinor > 0) {
-    add(recordAction(localized("Retirar"), goal.name) { open("f07withdraw", goal.id) })
-    if (plan.savings.any { it.goal.id != goal.id && it.goal.currency == goal.currency }) {
-     add(recordAction(localized("Reasignar"), goal.name) { open("f07reallocate", goal.id) })
-    }
-    if (ledger.accounts.count { !it.archived && it.kind == "CASH" && it.currency == goal.currency } > 1) {
-     add(recordAction(localized("Transferir ahorro"), goal.name) { open("f07transfer", goal.id) })
-    }
-   }
-   add(recordAction(localized("Registrar aporte externo"), goal.name) { open("f07external", goal.id) })
-  }
+  val fund = funds.find { it.id == savingPurpose(goal.id) } ?: return@forEach
+  val actions = reserveFundActions(fund, ledger, open) +
+   recordAction(localized("Registrar aporte externo"), goal.name) { open("f07external", goal.id) }
   RecordCard(goal.name, buildString {
    appendLine(localized("{0} · Ahorro propio", goal.group))
    appendLine(localized("Meta {0} para {1} · Prioridad {2}", money(goal.targetMinor, goal.currency), goal.targetDate, goal.priority))
    appendLine(localized("Financiado {0}", money(status.fundedMinor, goal.currency)))
-   status.accounts.forEach { reserve ->
-    appendLine("${ledger.accounts.find { it.id == reserve.accountId }?.name ?: reserve.name} · ${money(reserve.minor, goal.currency)}")
-   }
+   appendFundAccounts(fund, ledger)
+   appendLine()
    appendLine(localized("Aporte mensual previsto {0}", money(goal.monthlyMinor, goal.currency)))
    appendLine(localized("Aportado en el periodo {0}", money(status.contributedThisMonthMinor, goal.currency)))
    append(localized("Aporte adicional alcanzable en el periodo, estimado: {0}", money(status.attainableThisMonthMinor, goal.currency)))
@@ -139,15 +142,17 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
    Text("${event.date} · ${savingActionName(event.action)} · ${money(event.minor, goal.currency)}${event.recipient?.let { " · $it" }.orEmpty()}")
   }
  }
- }
- Panel {
- Text(localized("Proyectos"), style = MaterialTheme.typography.titleLarge)
- Action(localized("Crear proyecto"), accentText = true) { open("f07project", "") }
  plan.projects.forEach { status ->
   val project = status.project
+  val fund = funds.find { it.id == projectFundId(project.id) } ?: return@forEach
   val goal = plan.savings.find { it.goal.id == project.goalId }?.goal
-  RecordCard(project.name, localized("{0} · Proyecto\nObjetivo de financiación {1}\nFinanciado {2}{3}", project.group, money(project.targetMinor, project.currency), money(status.fundedMinor, project.currency), goal?.let { localized("\nMeta vinculada: {0}", it.name) }.orEmpty()),
-   listOf(recordAction(localized("Añadir partida"), project.name) { open("f07item", project.id) }))
+  RecordCard(project.name, buildString {
+   appendLine(localized("{0} · Proyecto", project.group))
+   appendLine(localized("Objetivo de financiación {0}", money(project.targetMinor, project.currency)))
+   if (goal != null) appendLine(localized("Comparte la reserva de {0}", goal.name))
+   appendFundAccounts(fund, ledger)
+  }, reserveFundActions(fund, ledger, open) +
+   recordAction(localized("Añadir partida"), project.name) { open("f07item", project.id) })
   status.items.forEach { item ->
    RecordCard(item.item.name, localized("Estimado {0}\nReal {1}", money(item.item.estimatedMinor, project.currency), money(item.actualMinor, project.currency)),
     listOf(
@@ -161,6 +166,50 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
  }
 }
 
+private fun StringBuilder.appendFundAccounts(fund: ReserveFund, ledger: F05Snapshot) {
+ fund.preferredAccountId?.let { id ->
+  ledger.accounts.find { it.id == id }?.let { appendLine(localized("Cuenta asociada · {0}", it.name)) }
+ }
+ fund.balances.forEach { reserve ->
+  ledger.accounts.find { it.id == reserve.accountId }?.let {
+   appendLine("${it.name} · ${money(reserve.minor, it.currency)}")
+  }
+ }
+ if (fund.balances.isEmpty()) fund.currency?.let { appendLine(money(0L, it)) }
+ if (fund.balances.any { it.minor != 0L }) append(localized("Libera el saldo reservado antes de eliminar."))
+}
+
+private fun reserveFundActions(fund: ReserveFund, ledger: F05Snapshot, open: (String, String) -> Unit): List<CompactAction> {
+ val goalId = fund.purposeId.takeIf { it.startsWith("saving-goal:") }?.removePrefix("saving-goal:")
+ val canAllocate = ledger.funds.any { it.id == fund.purposeId && !it.archived }
+ val hasMoney = fund.balances.any { it.minor > 0 }
+ val canUse = fund.balances.any { balance -> balance.minor > 0 && ledger.accounts.any { it.id == balance.accountId && !it.archived } }
+ return buildList {
+  if (canAllocate) add(recordAction(localized("Aportar"), fund.name) {
+   if (goalId == null) open("reserve", fund.id) else open("f07contribute", goalId)
+  })
+  if (canUse) {
+   add(recordAction(localized("Retirar"), fund.name) {
+    if (goalId == null) open("release", fund.id) else open("f07withdraw", goalId)
+   })
+   val canReallocate = goalId == null || ledger.funds.any {
+    it.kind == ReserveFundKind.SAVING && it.purposeId != fund.purposeId && !it.archived && it.currency == fund.currency
+   }
+   if (canReallocate) add(recordAction(localized("Reasignar"), fund.name) {
+    if (goalId == null) open("redistribute", fund.id) else open("f07reallocate", goalId)
+   })
+   if (ledger.accounts.any { candidate -> !candidate.archived && candidate.kind == "CASH" &&
+       fund.balances.any { it.accountId != candidate.id && it.minor > 0 &&
+           ledger.accounts.any { owner -> owner.id == it.accountId && owner.currency == candidate.currency } } }) {
+    add(recordAction(localized("Mover reserva"), fund.name) {
+     if (goalId == null) open("moveReserve", fund.id) else open("f07transfer", goalId)
+    })
+   }
+   add(recordAction(localized("Registrar gasto"), fund.name) { open("expenseFund", fund.id) })
+  }
+  add(recordAction(localized("Editar"), fund.name) { open("editFund", fund.id) })
+  add(recordAction(localized("Eliminar"), fund.name, enabled = !hasMoney) { open("deleteFund", fund.id) })
+ }
 }
 
 @Composable internal fun CreditStatementCards(plan: F07Snapshot, ledger: F05Snapshot, accountId: String, open: (String, String) -> Unit) {

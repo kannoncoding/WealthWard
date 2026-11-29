@@ -21,3 +21,28 @@ class AccountMonthTest {
         assertEquals(BigDecimal("0.00"), pendingOutsideReserves(account, listOf(rent.copy(paymentPendingMinor = 0))))
     }
 }
+
+class OccurrenceHistoryTest {
+    @Test fun monthlyCardsRetainSeparateConceptsAndOriginalMonths() {
+        for (nature in listOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION, PlanNature.INCOME)) {
+            val november = PlannedOccurrence("rent:11:0", "rent", 1, "2026-11", 0, "Renta",
+                "Hogar", nature, Currency.CRC, "2026-11-02", 100, null, 0, 100,
+                null, null, false, emptyList())
+            val first = november.copy(id = "rent:12:0", nominalMonth = "2026-12", dueDate = "2026-12-02")
+            val second = first.copy(id = "rent:12:1", dueDate = "2026-12-16", slot = 1)
+            val other = first.copy(id = "other:12:0", templateId = "other")
+            val all = listOf(november, first, second, other)
+
+            assertEquals(listOf(november), all.visibleInMonth("2026-11"))
+            val december = all.visibleInMonth("2026-12").byConceptAndMonth()
+            assertEquals(listOf(november), december["rent" to "2026-11"])
+            assertEquals(listOf(first, second), december["rent" to "2026-12"])
+            assertEquals(listOf(other), december["other" to "2026-12"])
+
+            val paid = november.copy(paidMinor = 100, pendingMinor = 0, paymentPendingMinor = 0)
+            val afterPayment = listOf(paid, first, second, other)
+            assertEquals(listOf(paid), afterPayment.visibleInMonth("2026-11"))
+            assertEquals(listOf(other, first, second), afterPayment.visibleInMonth("2026-12"))
+        }
+    }
+}

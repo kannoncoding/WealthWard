@@ -23,6 +23,9 @@ app/src/main/java/io/github/kannoncoding/wealthward/ui/LanguageSettings.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/EnglishCatalog.kt
 app/src/main/res/drawable-nodpi/cat_launch_art.png
 app/src/main/res/drawable-nodpi/wealthward_logo.png
+app/src/main/res/drawable-nodpi/wealthward_launcher_art.png
+app/src/main/res/mipmap-anydpi/ic_wealthward_launcher.xml
+app/src/main/res/mipmap-anydpi-v26/ic_wealthward_launcher.xml
 app/src/main/res/drawable/ic_notification_dollar.xml
 app/src/main/res/values-v31/themes.xml
 app/src/main/res/font/inter_variable.ttf
@@ -43,6 +46,7 @@ app/src/main/java/io/github/kannoncoding/wealthward/data/F07Repository.kt
 app/src/main/java/io/github/kannoncoding/wealthward/data/F07Codec.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/data/F07PersistenceTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/data/F07Savings.kt
+app/src/main/java/io/github/kannoncoding/wealthward/data/ReserveFunds.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/F08UiTest.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/data/F08PersistenceTest.kt
 app/src/test/java/io/github/kannoncoding/wealthward/domain/F08ProjectionTest.kt
@@ -98,6 +102,8 @@ settings.gradle.kts
 testing/check_public_files.py
 """.split())
 BINARY_SHA256 = {
+    "app/src/main/res/drawable-nodpi/wealthward_launcher_art.png":
+        "a8f9d1ea2608c85b7fc82c3b944bdf4ba39dd6be2fe608d89751bcbb9dede027",
     "app/src/main/res/drawable-nodpi/cat_launch_art.png":
         "89e9cfcaad8cfb0b1e1fa4b6c12bc6892735e9d421dbb5464ebd1f44177b3a2f",
     "app/src/main/res/drawable-nodpi/wealthward_logo.png":

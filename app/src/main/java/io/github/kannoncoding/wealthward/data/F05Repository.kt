@@ -40,7 +40,7 @@ class F05Repository(private val db: WealthDatabase) {
  private suspend fun snapshot(state: JSONObject, includeTermDebts: Boolean = true): F05Snapshot {
   val operations = state.list("operations").map { operation(it) }
   val recs = state.list("reconciliations").map { reconciliation(it) }
-  val reserves = state.list("reserves").map { ReserveBalance(it.getString("accountId"),it.getString("purposeId"),it.getString("name"),it.getLong("minor")) }
+  val reserves = state.reserveBalances()
   val holds = state.list("holds").map { HoldDetail(it.getString("id"),it.getString("accountId"),it.getLong("minor"),it.getString("merchant"),it.getString("date"),it.getString("status")) }
   val transactions = dao.transactions().filter { it.confirmed }.map { it.id }.toSet()
   val postings = dao.postings()
@@ -50,13 +50,13 @@ class F05Repository(private val db: WealthDatabase) {
    val funded = reserves.filter { it.accountId == a.id }
    val reserved = exact(funded.fold(BigInteger.ZERO) { n,r -> n.add(BigInteger.valueOf(r.minor)) })
    val held = exact(holds.filter { it.accountId == a.id && it.status == "PENDING" }.fold(BigInteger.ZERO) { n,h -> n.add(BigInteger.valueOf(h.minor)) })
-   AccountDetail(a.id,m.getString("productId"),a.name,Currency.valueOf(a.currency),a.kind,m.text("openingDate"),m.getBoolean("archived"),balance,reserved,sub(balance,reserved),held,funded,recs.lastOrNull { it.accountId == a.id },a.creditLimitMinor,a.openingMinor,
+   AccountDetail(a.id,m.getString("productId"),a.name,Currency.valueOf(a.currency),a.kind,m.text("openingDate"),m.getBoolean("archived"),balance,reserved,sub(balance,reserved),held,funded,recs.asReversed().filter { it.accountId == a.id }.maxByOrNull { it.cutDate },a.creditLimitMinor,a.openingMinor,
     m.text("cashSubtype")?.let(CashAccountSubtype::valueOf),m.text("customTypeName"))
   }
-  return F05Snapshot(accounts,operations,holds,recs,state.list("audit").map { AuditDetail(it.getString("requestId"),it.getString("action"),it.getString("subjectId"),it.getString("reason")) },state.categoryCatalog())
+  return F05Snapshot(accounts,operations,holds,recs,state.list("audit").map { AuditDetail(it.getString("requestId"),it.getString("action"),it.getString("subjectId"),it.getString("reason")) },state.categoryCatalog(),state.reserveFunds(reserves))
  }
- internal fun operation(o: JSONObject) = OperationDetail(o.getString("id"),o.getString("date"),o.getString("type"),o.getString("accountId"),o.text("destinationId"),o.getLong("amountMinor"),o.longOrNull("destinationMinor"),o.getString("merchant"),o.getString("category"),o.getString("notes"),o.list("splits").map { ExpenseSplit(it.getString("category"),it.getLong("minor"),it.text("purposeId")) },o.text("originalId"),o.getBoolean("voided"),o.getLong("refundedMinor"),o.getLong("expenseMinor"),o.optLong("feeMinor"),o.text("rate"),o.text("rateSource"),o.optString("bookedDate",o.getString("date")),o.optString("rateDate",o.getString("date")),o.optString("fundingAccountId").takeIf { it.isNotBlank() && it!="null" },o.optString("fundingPurposeId").takeIf { it.isNotBlank() && it!="null" },o.optLong("settledMinor"),o.optJSONArray("creditAllocations")?.let { a -> (0 until a.length()).map { i -> val e=a.getJSONObject(i); CreditPaymentAllocation(e.getString("purchaseId"),e.getLong("minor"),e.text("purposeId"),e.getLong("sourceMinor")) } } ?: emptyList(),o.optBoolean("previouslyDeducted"))
- private fun reconciliation(o: JSONObject) = ReconciliationDetail(o.getString("id"),o.getString("accountId"),o.getString("cutDate"),o.getString("balanceType"),o.getLong("observedMinor"),o.getLong("recordedMinor"),o.getLong("differenceMinor"),(0 until o.getJSONArray("reviewedIds").length()).map { o.getJSONArray("reviewedIds").getString(it) },o.getString("status"),o.getString("reason"))
+ internal fun operation(o: JSONObject) = OperationDetail(o.getString("id"),o.getString("date"),o.getString("type"),o.getString("accountId"),o.text("destinationId"),o.getLong("amountMinor"),o.longOrNull("destinationMinor"),o.getString("merchant"),o.getString("category"),o.getString("notes"),o.list("splits").map { ExpenseSplit(it.getString("category"),it.getLong("minor"),it.text("purposeId")) },o.text("originalId"),o.getBoolean("voided"),o.getLong("refundedMinor"),o.getLong("expenseMinor"),o.optLong("feeMinor"),o.text("rate"),o.text("rateSource"),o.optString("bookedDate",o.getString("date")),o.optString("rateDate",o.getString("date")),o.optString("fundingAccountId").takeIf { it.isNotBlank() && it!="null" },o.optString("fundingPurposeId").takeIf { it.isNotBlank() && it!="null" },o.optLong("settledMinor"),o.optJSONArray("creditAllocations")?.let { a -> (0 until a.length()).map { i -> val e=a.getJSONObject(i); CreditPaymentAllocation(e.getString("purchaseId"),e.getLong("minor"),e.text("purposeId"),e.getLong("sourceMinor")) } } ?: emptyList(),o.optBoolean("previouslyDeducted"), (o.optJSONArray("reserveEffects") ?: JSONArray()).let { effects -> (0 until effects.length()).map { effects.getJSONObject(it) } }.map { effect -> ReserveEffect(effect.getString("accountId"), effect.getString("purposeId"), effect.getLong("minor")) })
+ private fun reconciliation(o: JSONObject) = ReconciliationDetail(o.getString("id"),o.getString("accountId"),o.getString("cutDate"),o.getString("balanceType"),o.getLong("observedMinor"),o.getLong("recordedMinor"),o.getLong("differenceMinor"),(0 until o.getJSONArray("reviewedIds").length()).map { o.getJSONArray("reviewedIds").getString(it) },o.getString("status"),o.getString("reason"),o.has("adjustmentId"))
  suspend fun execute(command: F05Command): String = execute(command, false)
 
  internal suspend fun executeCommitment(command: F05Command): String {
@@ -77,11 +77,19 @@ class F05Repository(private val db: WealthDatabase) {
   val auditReason = when (command) {
    is F05Command.Void -> command.reason
    is F05Command.Correct -> command.reason
+   is F05Command.CorrectTransfer -> command.reason
    is F05Command.Refund -> command.reason
    is F05Command.ResolveDifference -> command.reason
    else -> accountEditReason.orEmpty()
   }
-  val subjectId = (command as? F05Command.EditAccount)?.accountId ?: command.requestId
+  val subjectId = when(command) {
+   is F05Command.EditAccount -> command.accountId
+   is F05Command.EditFund -> command.fundId
+   is F05Command.ArchiveFund -> command.fundId
+   is F05Command.EditReconciliation -> command.reconciliationId
+   is F05Command.DeleteReconciliation -> command.reconciliationId
+   else -> command.requestId
+  }
   state.appendRow("audit",obj("requestId" to command.requestId,"action" to command.javaClass.simpleName,"subjectId" to subjectId,"reason" to auditReason))
   dao.saveWorkspace(WorkspaceStateEntity("main",state.toString()))
   dao.insertRequest(WorkspaceRequestEntity(command.requestId,fingerprint,command.requestId))
@@ -205,6 +213,8 @@ class F05Repository(private val db: WealthDatabase) {
     m.put("archived",c.archived)
    }
    is F05Command.Record -> record(c,state)
+   is F05Command.EditFund -> state.editReserveFund(c.fundId,c.details,snapshot(state).accounts)
+   is F05Command.ArchiveFund -> state.archiveReserveFund(c.fundId)
    is F05Command.Transfer -> transfer(c,state)
    is F05Command.FundReserve -> fund(state,c.accountId,c.purposeId,c.name,c.amountMinor)
    is F05Command.Redistribute -> {
@@ -218,6 +228,18 @@ class F05Repository(private val db: WealthDatabase) {
     if(c.replacement.requestId != c.requestId + ":replacement") invalid("Replacement request key must be correction key plus :replacement")
     reverse(state,c.operationId,c.requestId+":reversal",c.reason)
     record(c.replacement,state,c.operationId)
+   }
+   is F05Command.CorrectTransfer -> {
+    val original = state.find("operations", c.operationId) ?: invalid("Unknown operation")
+    if(original.getString("type") !in setOf("TRANSFER", "FX_TRANSFER", "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT")) invalid("Choose a transfer to correct")
+    val entry = operation(original)
+    val destination = entry.destinationId ?: invalid("Unknown transfer destination")
+    val purpose = original.optJSONArray("reserveEffects")?.optJSONObject(0)?.text("purposeId")
+      ?.takeIf { entry.creditAllocations.isEmpty() }
+    reverse(state, c.operationId, c.requestId + ":reversal", c.reason)
+    transfer(F05Command.Transfer(c.requestId + ":replacement", entry.accountId, destination,
+     c.amountMinor, c.destinationMinor, entry.date, entry.feeMinor, purpose, entry.rate,
+     entry.rateSource, entry.notes, entry.bookedDate, entry.rateDate, c.creditAllocations ?: entry.creditAllocations), state, c.operationId)
    }
    is F05Command.Refund -> refund(c,state)
    is F05Command.CreateHold -> {
@@ -240,6 +262,12 @@ class F05Repository(private val db: WealthDatabase) {
     h.put("status","CONFIRMED").put("operationId",c.requestId).put("resolvedDate",c.bookedDate ?: c.date)
    }
    is F05Command.Reconcile -> reconcile(c,state)
+   is F05Command.EditReconciliation -> {
+    val previous = removePendingComparison(state, c.reconciliationId)
+    if (previous.getString("accountId") != c.values.accountId) invalid("No se puede cambiar la cuenta de esta conciliación.")
+    reconcile(c.values.copy(requestId = c.reconciliationId), state)
+   }
+   is F05Command.DeleteReconciliation -> { removePendingComparison(state, c.reconciliationId) }
    is F05Command.ResolveDifference -> resolve(c,state)
    is F05Command.ImportBatch -> import(c,state)
   }
@@ -254,9 +282,13 @@ class F05Repository(private val db: WealthDatabase) {
    else -> emptyList()
   }
   if(purposes.any { it.startsWith("saving-goal:") }) invalid("Use the savings workspace for this reserve")
+  if(purposes.any { id -> id.startsWith("project-fund:") &&
+     state.reserveFunds().none { it.id == id && it.purposeId == id && it.kind == ReserveFundKind.PROJECT } })
+   invalid("Unknown project fund")
   val changedOperation = when(command) {
    is F05Command.Void -> command.operationId
    is F05Command.Correct -> command.operationId
+   is F05Command.CorrectTransfer -> command.operationId
    is F05Command.Refund -> command.operationId
    else -> null
   }
@@ -304,12 +336,18 @@ class F05Repository(private val db: WealthDatabase) {
  }
  private fun op(id:String,day:String,type:String,a:String,minor:Long,merchant:String="",category:String="",notes:String="",original:String?=null,splits:List<ExpenseSplit> = emptyList(),expense:Long=0,destination:String?=null,destinationMinor:Long?=null,fee:Long=0,rate:String?=null,rateSource:String?=null,bookedDate:String=day,rateDate:String?=null) = obj("id" to id,"date" to day,"type" to type,"accountId" to a,"amountMinor" to minor,"merchant" to merchant,"category" to category,"notes" to notes,"originalId" to original,"splits" to JSONArray(splits.map { obj("category" to it.category,"minor" to it.minor,"purposeId" to it.purposeId) }),"expenseMinor" to expense,"destinationId" to destination,"destinationMinor" to destinationMinor,"voided" to false,"refundedMinor" to 0,"feeMinor" to fee,"rate" to rate,"rateSource" to rateSource,"bookedDate" to bookedDate,"rateDate" to (rateDate ?: day))
  private suspend fun record(c:F05Command.Record,state:JSONObject,original:String?=null) {
-  val a=account(c.accountId,state); if (!c.previouslyDeducted) positive(c.amountMinor) else if (c.amountMinor < 0 || c.type == "INCOME") invalid("Invalid already deducted expense"); val d=date(c.date); val booked=c.bookedDate ?: c.date; date(booked)
+  val a=account(c.accountId,state)
+  if (c.amountMinor == Long.MIN_VALUE || (!c.previouslyDeducted && c.amountMinor == 0L)) invalid("Enter a nonzero amount within range")
+  val income=c.type=="INCOME"
+  if (c.previouslyDeducted && income) invalid("Invalid already deducted expense")
+  val magnitude=kotlin.math.abs(c.amountMinor)
+  val d=date(c.date); val booked=c.bookedDate ?: c.date; date(booked)
   meta(state,a).text("openingDate")?.let { if(d < date(it) || date(booked)<date(it)) invalid("Operation predates account opening") }
   if(c.merchant.isBlank() || c.category.isBlank()) invalid("Merchant/origin and category are required")
   if(c.type !in setOf("INCOME","EXPENSE","CREDIT_PURCHASE")) invalid("Unsupported entry type")
   if((c.type=="CREDIT_PURCHASE") != (a.kind=="LIABILITY")) invalid("Choose an eligible cash or credit account")
-  if(c.splits.any { it.minor<=0 || it.category.isBlank() } || (c.splits.isNotEmpty() && exact(c.splits.fold(BigInteger.ZERO) { n,s -> n.add(BigInteger.valueOf(s.minor)) }) != c.amountMinor)) invalid("Splits must equal the exact total")
+  if(c.splits.any { it.minor==0L || it.minor==Long.MIN_VALUE || it.category.isBlank() } ||
+   (c.splits.isNotEmpty() && c.splits.fold(BigInteger.ZERO) { n,s -> n.add(BigInteger.valueOf(s.minor).abs()) } != BigInteger.valueOf(magnitude))) invalid("Splits must equal the exact total")
   if(c.type=="CREDIT_PURCHASE") {
    if(c.splits.any { it.purposeId!=null }) invalid("Credit purchase purpose funding is recorded separately; the deposit reserve is consumed at payment")
    if(c.fundingAccountId!=null) {
@@ -318,43 +356,61 @@ class F05Repository(private val db: WealthDatabase) {
     if(c.fundingPurposeId!=null && reserve(state,funding.id,c.fundingPurposeId)==null) invalid("Unknown funding purpose")
    } else if(c.fundingPurposeId!=null) invalid("Funding purpose requires an explicit deposit account")
   } else if(c.fundingAccountId!=null || c.fundingPurposeId!=null) invalid("Funding reference is only valid for a credit purchase")
-  val expense=if(c.type=="INCOME") 0L else c.amountMinor
+  val expense=if(income) 0L else magnitude
+  if (c.confirmedReserveUses.isNotEmpty()) {
+   if (c.type != "EXPENSE" || c.previouslyDeducted) invalid("Reserve funding requires a new cash expense")
+   val fundedSplits = c.splits.filter { it.purposeId != null }.groupBy { it.purposeId }
+   if (c.confirmedReserveUses.map { it.purposeId }.toSet() != fundedSplits.keys ||
+       c.confirmedReserveUses.size != fundedSplits.size) invalid("Confirm each funded part of the expense")
+   c.confirmedReserveUses.forEach { use ->
+    val reserved = reserve(state,a.id,use.purposeId)?.getLong("minor") ?: invalid("Unknown purpose")
+    val used = fundedSplits.getValue(use.purposeId).fold(0L) { total, split -> add(total,kotlin.math.abs(split.minor)) }
+    if (used > reserved) invalid("Insufficient purpose reserve")
+    if (use.balanceMinor != reserved) invalid("Reserve balance changed. Review it and confirm again.")
+   }
+  }
   if (c.previouslyDeducted) {
    if (c.splits.any { it.purposeId != null } || c.fundingAccountId != null) invalid("Un gasto ya descontado no consume reservas")
    recordWithoutPosting(c.requestId,c.date,c.type,expense,booked)
-  } else post(c.requestId,c.date,c.type,listOf(a to if(c.type=="INCOME") c.amountMinor else -c.amountMinor),expense,booked)
+  } else post(c.requestId,c.date,c.type,listOf(a to if(income) c.amountMinor else -magnitude),expense,booked)
   val effects=JSONArray()
   c.splits.filter { it.purposeId!=null }.forEach {
    val before=reserve(state,a.id,it.purposeId!!)?.getLong("minor") ?: invalid("Unknown purpose")
-   spendReserve(state,a.id,it.purposeId!!,if(c.type=="INCOME") -it.minor else it.minor)
+   val splitMagnitude=kotlin.math.abs(it.minor)
+   spendReserve(state,a.id,it.purposeId!!,if(income && c.amountMinor > 0) -splitMagnitude else splitMagnitude)
    effects.put(obj("accountId" to a.id,"purposeId" to it.purposeId,"minor" to sub(before,reserve(state,a.id,it.purposeId!!)!!.getLong("minor"))))
   }
-  state.appendRow("operations",op(c.requestId,c.date,c.type,a.id,c.amountMinor,c.merchant,c.category,c.notes,original,c.splits,expense,bookedDate=booked).put("reserveEffects",effects).put("fundingAccountId",c.fundingAccountId ?: JSONObject.NULL).put("fundingPurposeId",c.fundingPurposeId ?: JSONObject.NULL).put("settledMinor",0).put("previouslyDeducted",c.previouslyDeducted))
+  val operation = op(c.requestId,c.date,c.type,a.id,c.amountMinor,c.merchant,c.category,c.notes,original,c.splits,expense,bookedDate=booked).put("reserveEffects",effects).put("fundingAccountId",c.fundingAccountId ?: JSONObject.NULL).put("fundingPurposeId",c.fundingPurposeId ?: JSONObject.NULL).put("settledMinor",0).put("previouslyDeducted",c.previouslyDeducted)
+  if (c.confirmedReserveUses.isNotEmpty()) operation.put("confirmedReserveUses",canonicalLedgerCommand(c.confirmedReserveUses))
+  state.appendRow("operations",operation)
   invalidateReconciliations(state,c.requestId)
  }
- private suspend fun transfer(c:F05Command.Transfer,state:JSONObject) {
+ private suspend fun transfer(c:F05Command.Transfer,state:JSONObject,original:String?=null) {
   val a=account(c.sourceId,state); val b=account(c.destinationId,state)
   val booked=c.bookedDate ?: c.date; date(booked)
   listOf(a,b).forEach { acc -> meta(state,acc).text("openingDate")?.let { if(date(c.date)<date(it) || date(booked)<date(it)) invalid("Transfer predates account opening") } }
-  positive(c.amountMinor); positive(c.destinationMinor); date(c.date)
+  if(c.amountMinor==Long.MIN_VALUE || c.destinationMinor==Long.MIN_VALUE) invalid("Enter a nonzero amount within range")
+  val sent=kotlin.math.abs(c.amountMinor)
+  val received=kotlin.math.abs(c.destinationMinor)
+  positive(sent); positive(received); date(c.date)
   if(a.id==b.id || a.kind!="CASH" || c.feeMinor<0) invalid("Choose distinct source cash and destination accounts")
-  if(a.currency==b.currency && c.amountMinor!=c.destinationMinor) invalid("Same currency transfers must preserve principal")
+  if(a.currency==b.currency && sent!=received) invalid("Same currency transfers must preserve principal")
   if(a.currency!=b.currency) {
    if(c.rate.isNullOrBlank() || c.rateSource.isNullOrBlank()) invalid("FX requires both actual amounts and an explicit rate source snapshot")
    date(c.rateDate ?: c.date)
    val rate=try { BigDecimal(c.rate) } catch (_: Exception) { invalid("Invalid rate") }
    if(rate.signum()<=0) invalid("Rate must be positive")
-   Money(c.amountMinor,Currency.valueOf(a.currency)).convert(Currency.valueOf(b.currency),rate) // validate range; actual bank amounts are authoritative.
+   Money(sent,Currency.valueOf(a.currency)).convert(Currency.valueOf(b.currency),rate) // validate range; actual bank amounts are authoritative.
   }
-  add(c.amountMinor,c.feeMinor)
+  add(sent,c.feeMinor)
   val type=if(b.kind=="LIABILITY" && a.currency!=b.currency) "FX_CREDIT_PAYMENT" else if(b.kind=="LIABILITY") "CREDIT_PAYMENT" else if(a.currency!=b.currency) "FX_TRANSFER" else "TRANSFER"
-  post(c.requestId,c.date,type,listOf(a to -c.amountMinor,b to c.destinationMinor),0,booked)
+  post(c.requestId,c.date,type,listOf(a to -sent,b to received),0,booked)
   if(c.feeMinor>0) post(c.requestId+":fee",c.date,"EXPENSE",listOf(a to -c.feeMinor),c.feeMinor,booked)
   val reserveEffects=JSONArray()
   val allocations=JSONArray()
   if(b.kind=="LIABILITY") {
    if(c.creditAllocations.isEmpty() || c.creditAllocations.map { it.purchaseId }.distinct().size!=c.creditAllocations.size) invalid("Credit payment requires explicit distinct purchase allocations")
-   if(exact(c.creditAllocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.minor)) })!=c.destinationMinor) invalid("Purchase allocations must equal card principal settled")
+   if(exact(c.creditAllocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.minor)) })!=received) invalid("Purchase allocations must equal card principal settled")
    var sourceTotal=BigInteger.ZERO
    c.creditAllocations.forEach { e ->
     positive(e.minor)
@@ -366,7 +422,7 @@ class F05Repository(private val db: WealthDatabase) {
      exact(BigInteger.valueOf(b.openingMinor).negate().subtract(allocated))
     } else {
      if(purchase!!.getString("type")!="CREDIT_PURCHASE" || purchase.getString("accountId")!=b.id || purchase.getBoolean("voided") || purchase.optBoolean("previouslyDeducted")) invalid("Payment allocation must target an active purchase on this card ledger")
-     sub(sub(purchase.getLong("amountMinor"),purchase.getLong("refundedMinor")),purchase.optLong("settledMinor"))
+     sub(sub(purchase.getLong("expenseMinor"),purchase.getLong("refundedMinor")),purchase.optLong("settledMinor"))
     }
     if(e.minor>outstanding) invalid("Allocation exceeds outstanding principal")
     val source=e.sourceMinor ?: if(a.currency==b.currency) e.minor else invalid("FX allocation requires actual source amount")
@@ -379,17 +435,17 @@ class F05Repository(private val db: WealthDatabase) {
     purchase?.put("settledMinor",add(purchase.optLong("settledMinor"),e.minor))
     allocations.put(obj("purchaseId" to e.purchaseId,"minor" to e.minor,"purposeId" to e.purposeId,"sourceMinor" to source))
    }
-   if(sourceTotal!=BigInteger.valueOf(c.amountMinor)) invalid("Allocation source amounts must equal actual deposit principal")
+   if(sourceTotal!=BigInteger.valueOf(sent)) invalid("Allocation source amounts must equal actual deposit principal")
    if(c.purposeId!=null) invalid("Specify payment purpose per purchase allocation")
   } else if(c.creditAllocations.isNotEmpty()) invalid("Purchase allocations are only valid for credit payments")
   c.purposeId?.let {
    if(a.currency!=b.currency || b.kind!="CASH") invalid("Reserve movement requires same-currency cash transfer")
    val r=reserve(state,a.id,it) ?: invalid("Unknown funded purpose")
-   if(r.getLong("minor")<c.amountMinor) invalid("Insufficient purpose reserve")
-   r.put("minor",sub(r.getLong("minor"),c.amountMinor)); changeReserve(state,b.id,it,r.getString("name"),c.destinationMinor)
-   reserveEffects.put(obj("accountId" to a.id,"purposeId" to it,"minor" to c.amountMinor)); reserveEffects.put(obj("accountId" to b.id,"purposeId" to it,"minor" to -c.destinationMinor))
+   if(r.getLong("minor")<sent) invalid("Insufficient purpose reserve")
+   r.put("minor",sub(r.getLong("minor"),sent)); changeReserve(state,b.id,it,r.getString("name"),received)
+   reserveEffects.put(obj("accountId" to a.id,"purposeId" to it,"minor" to sent)); reserveEffects.put(obj("accountId" to b.id,"purposeId" to it,"minor" to -received))
   }
-  state.appendRow("operations",op(c.requestId,c.date,type,a.id,c.amountMinor,notes=c.notes,destination=b.id,destinationMinor=c.destinationMinor,fee=c.feeMinor,rate=c.rate,rateSource=c.rateSource,bookedDate=booked,rateDate=c.rateDate).put("reserveEffects",reserveEffects).put("creditAllocations",allocations))
+  state.appendRow("operations",op(c.requestId,c.date,type,a.id,c.amountMinor,notes=c.notes,original=original,destination=b.id,destinationMinor=c.destinationMinor,fee=c.feeMinor,rate=c.rate,rateSource=c.rateSource,bookedDate=booked,rateDate=c.rateDate).put("reserveEffects",reserveEffects).put("creditAllocations",allocations))
   if(c.feeMinor>0) state.appendRow("operations",op(c.requestId+":fee",c.date,"EXPENSE",a.id,c.feeMinor,"Transfer fee","Fees",original=c.requestId,expense=c.feeMinor,bookedDate=booked).put("feeParent",c.requestId))
   invalidateReconciliations(state,c.requestId)
  }
@@ -401,11 +457,14 @@ class F05Repository(private val db: WealthDatabase) {
  }
  private suspend fun fund(state:JSONObject,a:String,p:String,name:String,delta:Long,reallocated:Boolean=false) {
   val account=account(a,state); if(account.kind!="CASH" || delta==0L || p.isBlank()) invalid("Reserve funding requires a cash account and nonzero amount")
+  if(state.fundIsArchived(p)) invalid("Archived funds cannot receive new allocations")
+  val fund = state.reserveFunds().find { it.id == p }
+  if (fund?.currency?.name?.let { it != account.currency } == true) invalid("Choose an eligible fund account")
   val detail=snapshot(state).accounts.first { it.id==a }
   if(delta>0 && !reallocated && detail.unassignedMinor<delta) invalid("Insufficient unassigned money for a new reserve")
   val current=reserve(state,a,p)?.getLong("minor") ?: 0
   if(add(current,delta)<0) invalid("Cannot release more than the funded reserve")
-  changeReserve(state,a,p,name,delta)
+  changeReserve(state,a,p,fund?.name ?: name,delta)
  }
  private fun spendReserve(state:JSONObject,a:String,p:String,amount:Long) {
   val r=reserve(state,a,p) ?: invalid("Unknown purpose")
@@ -459,14 +518,14 @@ class F05Repository(private val db: WealthDatabase) {
   if(o.getString("type") !in setOf("EXPENSE","CREDIT_PURCHASE") || o.getBoolean("voided") || o.optBoolean("previouslyDeducted")) invalid("Refund requires an active purchase posted to the account")
   if(date(c.date)<date(o.getString("date"))) invalid("Refund cannot predate purchase")
   val refunded=add(o.getLong("refundedMinor"),c.amountMinor)
-  if(refunded>o.getLong("amountMinor")) invalid("Refunds cannot exceed original purchase")
+  if(refunded>o.getLong("expenseMinor")) invalid("Refunds cannot exceed original purchase")
   val a=account(o.getString("accountId"),state,false)
   meta(state,a).text("openingDate")?.let { if(date(c.date)<date(it) || date(booked)<date(it)) invalid("Refund predates account opening") }
   post(c.requestId,c.date,"REFUND",listOf(a to c.amountMinor),-c.amountMinor,booked)
   // Cumulative proportional allocation prevents repeated partial refunds from manufacturing reserve money.
   val effects=o.optJSONArray("reserveEffects") ?: JSONArray()
   (0 until if(a.kind=="LIABILITY") 0 else effects.length()).forEach { i -> val s=effects.getJSONObject(i)
-   val total=BigInteger.valueOf(o.getLong("amountMinor")); val split=BigInteger.valueOf(s.getLong("minor"))
+   val total=BigInteger.valueOf(o.getLong("expenseMinor")); val split=BigInteger.valueOf(s.getLong("minor")).abs()
    val before=split.multiply(BigInteger.valueOf(o.getLong("refundedMinor"))).divide(total)
    val after=split.multiply(BigInteger.valueOf(refunded)).divide(total)
    spendReserve(state,s.getString("accountId"),s.getString("purposeId"),-exact(after.subtract(before)))
@@ -474,6 +533,15 @@ class F05Repository(private val db: WealthDatabase) {
   o.put("refundedMinor",refunded)
   state.appendRow("operations",op(c.requestId,c.date,"REFUND",a.id,c.amountMinor,notes=c.reason,original=c.operationId,expense=-c.amountMinor,bookedDate=booked))
   invalidateReconciliations(state,c.operationId)
+ }
+ private fun removePendingComparison(state: JSONObject, id: String): JSONObject {
+  val rows = state.getJSONArray("reconciliations")
+  val index = (0 until rows.length()).firstOrNull { rows.getJSONObject(it).getString("id") == id }
+      ?: invalid("Conciliación inexistente.")
+  val previous = rows.getJSONObject(index)
+  if (previous.has("adjustmentId") || previous.getString("status") == "ADJUSTED") invalid("Esta conciliación ya generó un ajuste.")
+  rows.remove(index)
+  return previous
  }
  private suspend fun reconcile(c:F05Command.Reconcile,state:JSONObject) {
   val a=account(c.accountId,state,false); val cut=date(c.cutDate)
@@ -497,6 +565,7 @@ class F05Repository(private val db: WealthDatabase) {
   if(delta==0L) invalid("No difference to adjust")
   post(c.requestId,r.getString("cutDate"),"ADJUSTMENT",listOf(a to delta),0)
   state.appendRow("operations",op(c.requestId,r.getString("cutDate"),"ADJUSTMENT",a.id,delta,category="Reconciliation adjustment",notes=c.reason,original=c.reconciliationId))
+  invalidateReconciliations(state,c.requestId)
   r.put("status","ADJUSTED").put("reason",c.reason).put("adjustmentId",c.requestId)
  }
  suspend fun previewImport(rows:List<ImportRow>): List<ImportIssue> = db.withTransaction {
@@ -574,13 +643,13 @@ class F05Repository(private val db: WealthDatabase) {
     if(BusinessTime.date(Instant.parse(t.occurredAt))!=LocalDate.parse(o.getString("date"))) fail()
     LocalDate.parse(o.optString("bookedDate",o.getString("date"))); LocalDate.parse(o.getString("date")); o.getBoolean("voided")
     val amount=o.integer("amountMinor"); val refunded=o.integer("refundedMinor"); val fee=o.integer("feeMinor")
-    if(refunded<0 || (refunded>0 && refunded>amount) || fee<0) fail()
+    if(refunded<0 || (refunded>0 && refunded>kotlin.math.abs(amount)) || fee<0) fail()
     listOf("merchant","category","notes").forEach { o.getString(it) }
     if(!o.isNull("destinationId") && o.getString("destinationId") !in accountMap) fail()
     if(!o.isNull("originalId") && o.getString("originalId") !in operationIds && o.getString("originalId") !in reconciliations) fail()
     val splits=o.getJSONArray("splits").rows()
-    if(splits.any { it.integer("minor")<=0 || it.getString("category").isBlank() }) fail()
-    if(splits.isNotEmpty() && splits.fold(BigInteger.ZERO) { n,s -> n.add(BigInteger.valueOf(s.integer("minor"))) }!=BigInteger.valueOf(amount)) fail()
+    if(splits.any { it.integer("minor")==0L || it.integer("minor")==Long.MIN_VALUE || it.getString("category").isBlank() }) fail()
+    if(splits.isNotEmpty() && splits.fold(BigInteger.ZERO) { n,s -> n.add(BigInteger.valueOf(s.integer("minor")).abs()) }!=BigInteger.valueOf(amount).abs()) fail()
     val legs=postingsByTransaction[id].orEmpty()
     if (o.optBoolean("previouslyDeducted") != legs.isEmpty()) fail()
     if(t.type in setOf("FX_TRANSFER","FX_CREDIT_PAYMENT")) {
@@ -595,8 +664,9 @@ class F05Repository(private val db: WealthDatabase) {
     fun aggregate(ps:List<PostingEntity>)=ps.groupBy { it.accountId }.mapValues { (_,v) -> v.fold(BigInteger.ZERO) { n,p -> n.add(BigInteger.valueOf(p.minor)) } }.filterValues { it!=BigInteger.ZERO }
     when(type) {
      "INCOME","EXPENSE","CREDIT_PURCHASE" -> {
+      if(amount==Long.MIN_VALUE) fail()
       if (o.optBoolean("previouslyDeducted")) {
-       if (type == "INCOME" || amount < 0 || o.integer("expenseMinor") != amount ||
+       if (type == "INCOME" || o.integer("expenseMinor") != kotlin.math.abs(amount) ||
         o.integer("refundedMinor") != 0L || o.optLong("settledMinor") != 0L ||
         o.getJSONArray("splits").rows().any { !it.isNull("purposeId") } ||
         !o.isNull("fundingAccountId") || !o.isNull("fundingPurposeId")) fail()
@@ -604,19 +674,25 @@ class F05Repository(private val db: WealthDatabase) {
       }
       val posting=legs.singleOrNull() ?: fail()
       val income=type=="INCOME"
-      if(amount<=0 || posting.accountId!=o.getString("accountId") ||
-       posting.minor!=(if(income) amount else -amount) || o.integer("expenseMinor")!=(if(income) 0L else amount)) fail()
+      val magnitude=kotlin.math.abs(amount)
+      val account=accountMap.getValue(o.getString("accountId"))
+      if(amount==0L || posting.accountId!=account.id || account.kind!=(if(type=="CREDIT_PURCHASE") "LIABILITY" else "CASH") ||
+       posting.minor!=(if(income) amount else -magnitude) || o.integer("expenseMinor")!=(if(income) 0L else magnitude)) fail()
      }
      "TRANSFER","FX_TRANSFER","CREDIT_PAYMENT","FX_CREDIT_PAYMENT" -> {
       val source=accountMap[o.getString("accountId")] ?: fail();val destination=accountMap[o.getString("destinationId")] ?: fail()
-      if(source.kind!="CASH" || amount<=0 || legs.size!=2 || legs.none { it.accountId==source.id && it.minor==-amount } || legs.none { it.accountId==destination.id && it.minor==o.integer("destinationMinor") }) fail()
+      val sent=kotlin.math.abs(amount)
+      val destinationAmount=o.integer("destinationMinor")
+      if(amount==Long.MIN_VALUE || destinationAmount==Long.MIN_VALUE) fail()
+      val received=kotlin.math.abs(destinationAmount)
+      if(source.kind!="CASH" || sent==0L || received==0L || legs.size!=2 || legs.none { it.accountId==source.id && it.minor==-sent } || legs.none { it.accountId==destination.id && it.minor==received }) fail()
       val payment=type in setOf("CREDIT_PAYMENT","FX_CREDIT_PAYMENT")
       if((destination.kind=="LIABILITY")!=payment) fail()
       val allocations=o.optJSONArray("creditAllocations")?.rows() ?: emptyList()
       if(payment) {
        if(allocations.isEmpty() || allocations.map { it.getString("purchaseId") }.distinct().size!=allocations.size) fail()
-       if(allocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.integer("minor"))) }!=BigInteger.valueOf(o.integer("destinationMinor"))) fail()
-       if(allocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.integer("sourceMinor"))) }!=BigInteger.valueOf(amount)) fail()
+       if(allocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.integer("minor"))) }!=BigInteger.valueOf(received)) fail()
+       if(allocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.integer("sourceMinor"))) }!=BigInteger.valueOf(sent)) fail()
        allocations.forEach { e ->
         val key=e.getString("purchaseId"); val p=byId[key]
         if(key=="opening:${destination.id}") {
@@ -652,7 +728,7 @@ class F05Repository(private val db: WealthDatabase) {
    operations.forEach { o ->
     if(o.getString("type")=="CREDIT_PURCHASE") {
      val expected=settled[o.getString("id")] ?: BigInteger.ZERO
-     if(expected!=BigInteger.valueOf(o.optLong("settledMinor")) || expected>BigInteger.valueOf(o.integer("amountMinor"))) fail()
+     if(expected!=BigInteger.valueOf(o.optLong("settledMinor")) || expected>BigInteger.valueOf(o.integer("expenseMinor"))) fail()
      if(!o.isNull("fundingAccountId") && o.has("fundingAccountId")) {
       val funding=accountMap[o.getString("fundingAccountId")] ?: fail()
       if(funding.kind!="CASH" || funding.currency!=accountMap.getValue(o.getString("accountId")).currency) fail()
@@ -706,6 +782,8 @@ internal fun canonicalLedgerCommand(value: Any?): Any = when(value) {
     val fieldValue = field.get(value)
     when (field.name) {
      "previouslyDeducted" -> if (fieldValue == true) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
+     "confirmedReserveUses" -> if ((fieldValue as List<*>).isNotEmpty()) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
+     "creditAllocations" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "cashSubtype", "customTypeName" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      else -> put(field.name, canonicalLedgerCommand(fieldValue))
     }

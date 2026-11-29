@@ -116,7 +116,7 @@ sealed interface F07Command {
     data class SaveProject(override val requestId: String, val project: Project) : F07Command
     data class SaveProjectItem(override val requestId: String, val item: ProjectItem) : F07Command
     data class LinkProjectPayment(override val requestId: String, val payment: ProjectPayment) : F07Command
-    data class RecordProjectPayment(override val requestId: String, val itemId: String, val accountId: String, val date: String, val minor: Long) : F07Command
+    data class RecordProjectPayment(override val requestId: String, val itemId: String, val accountId: String, val date: String, val minor: Long, val reserveBalanceMinor: Long? = null) : F07Command
     data class SaveStatement(override val requestId: String, val statement: CreditStatement) : F07Command
     data class LinkStatementPayment(override val requestId: String, val statementId: String, val operationId: String) : F07Command
     data class LinkCreditEvidence(override val requestId: String, val evidence: CreditEvidence) : F07Command

@@ -180,7 +180,7 @@ class AccountMonthUiTest {
     }
     @Test fun financeHubOpensEachModuleInTheRequestedOrder() {
         val routes = mutableListOf<String>()
-        val sections = listOf("Cuentas", "Gastos y Suscripciones", "Ingresos", "Deudas y Préstamos", "Ahorros y Metas")
+        val sections = listOf("Cuentas", "Gastos y Suscripciones", "Ingresos Fijos", "Deudas y Préstamos", "Ahorros y Metas")
         ui.setContent {
             WealthTheme(false) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

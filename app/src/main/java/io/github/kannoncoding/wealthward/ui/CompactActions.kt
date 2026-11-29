@@ -30,23 +30,24 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-internal data class CompactAction(val label: String, val shortLabel: String, val onClick: () -> Unit)
+internal data class CompactAction(val label: String, val shortLabel: String, val enabled: Boolean = true, val onClick: () -> Unit)
 
-internal fun recordAction(title: String, subject: String, onClick: () -> Unit): CompactAction =
-    CompactAction("$title · $subject", title, onClick)
+internal fun recordAction(title: String, subject: String, enabled: Boolean = true, onClick: () -> Unit): CompactAction =
+    CompactAction("$title · $subject", title, enabled, onClick)
 
 @Composable
 internal fun MovementActions(open: (String, String) -> Unit) {
     CompactActionGrid(listOf(
         CompactAction(localized("Registrar gasto"), localized("Gasto")) { open("expense", "") },
-        CompactAction(localized("Registrar ingreso"), localized("Ingreso")) { open("income", "") },
+        CompactAction(localized("Registrar ingreso"), localized("Registrar\ningreso")) { open("income", "") },
         CompactAction(localized("Compra con tarjeta de crédito"), localized("Compra\na crédito")) { open("credit", "") },
         CompactAction(localized("Pagar tarjeta de crédito"), localized("Pagar\ntarjeta")) { open("payment", "") },
-        CompactAction(localized("Transferir entre cuentas"), localized("Transferir")) { open("transfer", "") },
+        CompactAction(localized("Transferencia entre cuentas"), localized("Transferencia\nentre cuentas")) { open("transfer", "") },
         CompactAction(localized("Retirar efectivo"), localized("Retirar\nefectivo")) { open("withdraw", "") },
         CompactAction(localized("Conversión CRC / USD"), localized("Cambio\nCRC / USD")) { open("fx", "") },
         CompactAction(localized("Autorizar retención pendiente"), localized("Autorizar\nretención")) { open("hold", "") },
@@ -63,15 +64,20 @@ private fun CompactActionGrid(actions: List<CompactAction>) {
     val palette = LocalPalette.current
     val spacing = LocalUiSize.current.spacingScale
     val gap = 6.dp * spacing
-    val fontScale = LocalDensity.current.fontScale
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val labelWidth = actions.maxOfOrNull { action ->
+        textMeasurer.measure(action.shortLabel, style = labelStyle, softWrap = false).size.width
+    } ?: 0
+    val readableCell = (with(density) { labelWidth.toDp() } + 8.dp).coerceAtLeast(48.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val readableCell = (62.dp * fontScale).coerceAtLeast(48.dp)
         val columns = when {
             maxWidth >= readableCell * 4 + gap * 3 -> 4
             maxWidth >= readableCell * 2 + gap -> 2
             else -> 1
         }
-        ActionGridRows(actions, columns, gap, palette.ink, 2)
+        ActionGridRows(actions, columns, gap, palette.ink, if (columns == 1) Int.MAX_VALUE else 2)
     }
 }
 
@@ -100,7 +106,7 @@ private fun ActionGridRows(
                     Box(
                         Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                             .actionSurface()
-                            .clickable(role = Role.Button, onClick = action.onClick)
+                            .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
                             .semantics { contentDescription = action.label }
                             .padding(horizontal = 4.dp, vertical = 6.dp * spacing),
                         contentAlignment = Alignment.Center,
@@ -108,7 +114,7 @@ private fun ActionGridRows(
                         Text(
                             action.shortLabel,
                             modifier = Modifier.clearAndSetSemantics { },
-                            color = textColor,
+                            color = if (action.enabled) textColor else textColor.copy(alpha = 0.45f),
                             style = MaterialTheme.typography.labelMedium,
                             textAlign = TextAlign.Center,
                             maxLines = maxLines,
@@ -127,6 +133,7 @@ internal fun RecordCard(
     detail: String,
     actions: List<CompactAction>,
     centeredTitle: Boolean = false,
+    content: @Composable () -> Unit = {},
 ) {
     Panel {
         Text(
@@ -138,6 +145,7 @@ internal fun RecordCard(
         )
         Text(detail, style = MaterialTheme.typography.bodyMedium)
         RecordActionGrid(actions)
+        content()
     }
 }
 

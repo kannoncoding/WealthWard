@@ -36,7 +36,7 @@ internal fun money(minor: Long, currency: Currency) = "${currency.name} ${BigDec
 internal fun decimal(minor: Long) = BigDecimal.valueOf(minor, 2).toPlainString()
 internal fun total(values: Iterable<Long>) = values.fold(BigDecimal.ZERO) { sum, value -> sum.add(BigDecimal.valueOf(value, 2)) }.toPlainString()
 internal fun debt(minor: Long) = BigDecimal.valueOf(minor, 2).negate().toPlainString()
-internal fun purchaseRemainder(operation: OperationDetail): BigDecimal = BigDecimal.valueOf(operation.amountMinor, 2).subtract(BigDecimal.valueOf(operation.refundedMinor, 2)).subtract(BigDecimal.valueOf(operation.settledMinor, 2))
+internal fun purchaseRemainder(operation: OperationDetail): BigDecimal = BigDecimal.valueOf(operation.expenseMinor, 2).subtract(BigDecimal.valueOf(operation.refundedMinor, 2)).subtract(BigDecimal.valueOf(operation.settledMinor, 2))
 internal fun today() = LocalDate.now(BusinessTime.zone).toString()
 internal fun newId() = UUID.randomUUID().toString()
 
@@ -121,6 +121,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var screen by rememberSaveable { mutableStateOf("") }
   var backStack by rememberSaveable { mutableStateOf(arrayListOf<ArrayList<String>>()) }
   var formMonth by rememberSaveable { mutableStateOf(currentMonth) }
+  var occurrenceMonth by rememberSaveable(currentMonth) { mutableStateOf(currentMonth) }
   var subject by rememberSaveable { mutableStateOf("") }
   var accountId by rememberSaveable { mutableStateOf("") }
   var filter by rememberSaveable { mutableStateOf("") }
@@ -340,6 +341,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen == "f10Backup" -> localized("Crear respaldo")
       screen == "f10Restore" -> localized("Restaurar desde respaldo")
       screen == "f10Summary" -> localized("Exportar resumen")
+      screen == "correctTransfer" -> localized("Corrección auditada")
       screen.startsWith("f06") -> f06Title(screen)
       screen.startsWith("f07") -> f07Title(screen)
       else -> actionTitle(screen)
@@ -372,7 +374,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       } else if (screen == "sectionLanguage") {
        LanguageSettings(context)
       } else if (screen.startsWith("section")) {
-       ConfigurationSection(screen, plan, commitmentPlan, snapshot, ::open)
+       ConfigurationSection(screen, occurrenceMonth, { occurrenceMonth = it }, plan, commitmentPlan, snapshot, ::open)
       } else if (screen == "f08") {
        ProjectionScreen(planningMonth, projection, projectionSettings, {
         val updated = it
@@ -425,7 +427,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          GoldClasp()
          AccountMonthlySavings(account, commitmentPlan, currentMonth)
          GoldClasp()
-         Text(localized("Última conciliación: ") + (account.lastReconciliation?.let { localized("{0} · {1} · {2}\nDiferencia {3}", it.cutDate, it.balanceType, it.status, money(it.differenceMinor, account.currency)) } ?: localized("Sin comparar")))
+         Text(localized("Última conciliación: ") + (account.lastReconciliation?.let { localized("{0} · {1} · {2}\nDiferencia {3}", it.cutDate, comparisonLabel(it.balanceType), comparisonLabel(it.status), money(it.differenceMinor, account.currency)) } ?: localized("Sin comparar")))
          AccountActions(buildList {
           add(CompactAction(localized("Editar cuenta"), localized("Editar cuenta")) { open("editAccount", account.id) })
           add(CompactAction(if (account.archived) localized("Restaurar cuenta archivada") else localized("Archivar cuenta"), if (account.archived) localized("Restaurar") else localized("Archivar")) { open("archive", account.id) })
@@ -442,7 +444,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          })
          if (account.kind == "LIABILITY") CreditStatementCards(commitmentPlan, snapshot, account.id, ::open)
          snapshot.reconciliations.filter { it.accountId == account.id }.forEach { comparison ->
-          InfoCard(localized("Corte {0} · {1}", comparison.cutDate, comparison.status), localized("{0}\nObservado {1}\nRegistrado {2}\nDiferencia {3}\n{4}", comparison.balanceType, money(comparison.observedMinor, account.currency), money(comparison.recordedMinor, account.currency), money(comparison.differenceMinor, account.currency), comparison.reason), 3)
+          InfoCard(localized("Corte {0} · {1}", comparison.cutDate, comparisonLabel(comparison.status)), localized("{0}\nObservado {1}\nRegistrado {2}\nDiferencia {3}\n{4}", comparisonLabel(comparison.balanceType), money(comparison.observedMinor, account.currency), money(comparison.recordedMinor, account.currency), money(comparison.differenceMinor, account.currency), comparison.reason), 3)
+          if (!comparison.applied) {
+           Text(localized("Sin aplicar"))
+           Action(localized("Editar conciliación")) { open("editReconciliation", comparison.id) }
+           Action(localized("Eliminar conciliación")) { open("deleteReconciliation", comparison.id) }
+          } else Text(localized("Ajuste aplicado"))
           if (comparison.balanceType == "BOOKED" && comparison.status == "DIFFERENCE") Action(localized("Resolver diferencia con ajuste explícito")) { open("resolve", comparison.id) }
          }
          GoldClasp()
@@ -595,7 +602,7 @@ private fun OperationDetail.historyTitle() =
   if (index > 0) GoldClasp()
   val account = snapshot.accounts.find { it.id == operation.accountId }
   Panel {
-   RecordHeading("${operation.date} · ${operation.historyTitle()}", "${account?.name.orEmpty()}\n${listOf(categoryLabel(operation.category), operationLabel(operation)).filter { it.isNotBlank() }.distinct().joinToString(" · ")}${if (operation.voided) localized(" · ANULADO") else ""}\n${operation.notes}" + if (operation.refundedMinor > 0) localized("\nReembolsado {0}", decimal(operation.refundedMinor)) else "", amount = money(operation.amountMinor, account?.currency ?: Currency.CRC))
+   RecordHeading("${operation.date} · ${operation.historyTitle()}", "${account?.name.orEmpty()}\n${listOf(categoryLabel(operation.category), operationLabel(operation)).filter { it.isNotBlank() }.distinct().joinToString(" · ")}${if (operation.voided) localized(" · ANULADO") else ""}\n${operation.notes}" + if (operation.refundedMinor > 0) localized("\nReembolsado {0}", decimal(operation.refundedMinor)) else "", amount = money(operation.amountMinor, account?.currency ?: Currency.CRC), amountSign = operation.amountMinor.compareTo(0L))
    if (operation.bookedDate != null && operation.bookedDate != operation.date) Text(localized("Contabilizado: {0}", operation.bookedDate))
    operation.destinationId?.let { id -> snapshot.accounts.find { it.id == id }?.let { target -> Text(localized("Destino {0} · {1} {2}", target.name, target.currency, operation.destinationMinor?.let { decimal(it) }.orEmpty())) } }
    if (operation.rate != null) Text(localized("Tasa registrada {0} · {1} · {2}", operation.rate, operation.rateSource.orEmpty(), operation.rateDate ?: operation.date))
@@ -612,6 +619,7 @@ private fun OperationDetail.historyTitle() =
    if (!operation.voided && !feeChild && operation.type !in listOf("REFUND", "REVERSAL", "ADJUSTMENT", "DEBT_PAYMENT", "DEBT_ADJUSTMENT", "DEBT_REVERSAL")) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
      if (operation.type in listOf("EXPENSE", "INCOME", "CREDIT_PURCHASE")) CompactRecordAction(localized("Editar")) { open("correct", operation.id) }
+     if (operation.type in listOf("TRANSFER", "FX_TRANSFER", "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT")) CompactRecordAction(localized("Editar")) { open("correctTransfer", operation.id) }
      CompactRecordAction(localized("Anular")) { open("void", operation.id) }
      if (!operation.previouslyDeducted && operation.type in listOf("EXPENSE", "CREDIT_PURCHASE")) CompactRecordAction(localized("Reembolsar")) { open("refund", operation.id) }
     }
@@ -635,13 +643,24 @@ private fun OperationDetail.historyTitle() =
   }
  }
 }
-@Composable private fun RecordHeading(title: String, detail: String, amount: String? = null) {
+@Composable private fun RecordHeading(title: String, detail: String, amount: String? = null, amountSign: Int = 0) {
  Text(title, color = LocalPalette.current.accent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
- if (amount != null) Text(amount, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+ if (amount != null) Text(amount, color = LocalPalette.current.balanceColor(amountSign), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
  Text(detail.trimEnd(), style = MaterialTheme.typography.bodyMedium)
 }
 internal fun userError(error: Exception): String = localized(
  localized("No se guardó. {0}"),
  error.message?.let { AppLanguage.current.backendMessage(it) } ?: localized("Revisa los datos e inténtalo de nuevo."),
 )
-internal fun actionTitle(action: String): String = mapOf("account" to localized("Crear cuenta"), "editAccount" to localized("Editar cuenta"), "rename" to localized("Editar nombre"), "archive" to localized("Archivar / restaurar"), "expense" to localized("Registrar gasto"), "income" to localized("Registrar ingreso"), "credit" to localized("Compra con crédito"), "payment" to localized("Pago de tarjeta"), "transfer" to localized("Transferencia propia"), "withdraw" to localized("Retiro de efectivo"), "fx" to localized("Conversión real"), "correct" to localized("Corrección auditada"), "void" to localized("Anular con motivo"), "refund" to localized("Reembolso parcial"), "reserve" to localized("Asignar reserva"), "release" to localized("Liberar reserva"), "redistribute" to localized("Redistribuir reserva"), "moveReserve" to localized("Mover reserva y dinero"), "reconcile" to localized("Comparar con el banco"), "resolve" to localized("Ajuste explícito"), "hold" to localized("Retención pendiente"), "confirmHold" to localized("Confirmar cargo"), "releaseHold" to localized("Liberar retención"), "import" to localized("Importación asistida"))[action] ?: action
+internal fun actionTitle(action: String): String = mapOf("editReconciliation" to localized("Editar conciliación"), "deleteReconciliation" to localized("Eliminar conciliación"), "account" to localized("Crear cuenta"), "editAccount" to localized("Editar cuenta"), "rename" to localized("Editar nombre"), "archive" to localized("Archivar / restaurar"), "expense" to localized("Registrar gasto"), "income" to localized("Registrar ingreso"), "credit" to localized("Compra con crédito"), "payment" to localized("Pago de tarjeta"), "transfer" to localized("Transferencia propia"), "withdraw" to localized("Retiro de efectivo"), "fx" to localized("Conversión real"), "correct" to localized("Corrección auditada"), "void" to localized("Anular con motivo"), "refund" to localized("Reembolso parcial"), "reserve" to localized("Asignar reserva"), "release" to localized("Liberar reserva"), "redistribute" to localized("Redistribuir reserva"), "moveReserve" to localized("Mover reserva y dinero"), "reconcile" to localized("Comparar con el banco"), "resolve" to localized("Ajuste explícito"), "hold" to localized("Retención pendiente"), "confirmHold" to localized("Confirmar cargo"), "releaseHold" to localized("Liberar retención"), "import" to localized("Importación asistida"))[action] ?: action
+
+private fun comparisonLabel(code: String): String = when (code) {
+ "BOOKED" -> localized("Saldo contabilizado")
+ "AVAILABLE" -> localized("Disponible")
+ "DIFFERENCE" -> localized("Diferencia")
+ "ADJUSTED" -> localized("Saldo ajustado")
+ "MATCHED" -> localized("Saldo coincidente")
+ "INVALIDATED" -> localized("Requiere revisión")
+ "PROVISIONAL" -> localized("Provisional")
+ else -> code
+}

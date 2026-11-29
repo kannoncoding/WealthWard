@@ -29,7 +29,8 @@ data class ExtraIncomeVersion(
  val accountId: String? = null,
  val paused: Boolean = false,
 )
-data class PlannedOccurrence(val id:String, val templateId:String, val templateVersion:Int, val nominalMonth:String, val slot:Int, val name:String, val group:String, val nature:PlanNature, val currency:Currency, val dueDate:String, val expectedMinor:Long, val confirmedMinor:Long?, val paidMinor:Long, val pendingMinor:Long, val suggestedAccountId:String?, val purposeId:String?, val overdue:Boolean, val paymentIds:List<String>, val financingMonth:String=nominalMonth, val cashPaidMinor:Long=paidMinor, val previouslyDeducted: Boolean = false, val paymentTotalMinor: Long = confirmedMinor ?: expectedMinor, val paymentPendingMinor: Long = pendingMinor, val shared: Boolean = false)
+data class PlannedOccurrence(val id:String, val templateId:String, val templateVersion:Int, val nominalMonth:String, val slot:Int, val name:String, val group:String, val nature:PlanNature, val currency:Currency, val dueDate:String, val expectedMinor:Long, val confirmedMinor:Long?, val paidMinor:Long, val pendingMinor:Long, val suggestedAccountId:String?, val purposeId:String?, val overdue:Boolean, val paymentIds:List<String>, val financingMonth:String=nominalMonth, val cashPaidMinor:Long=paidMinor, val previouslyDeducted: Boolean = false, val paymentTotalMinor: Long = confirmedMinor ?: expectedMinor, val paymentPendingMinor: Long = pendingMinor, val shared: Boolean = false, val confirmations: List<OccurrenceConfirmation> = emptyList(), val confirmedAmounts: List<Long> = emptyList(), val salaryRevisionId: String? = null)
+data class OccurrenceConfirmation(val date: String, val minor: Long, val accountId: String)
 data class ReminderPreference(val enabled:Boolean=false, val daysBefore:Int=1, val hour:Int=9, val additionalDays:List<Int> = emptyList()) {
  val leads get() = listOfNotNull(daysBefore.takeIf { it >= 0 }) + additionalDays
 }

@@ -254,11 +254,14 @@ internal fun validateCommitmentRestore(
             if (type == "EXPENSE") "CASH" else "LIABILITY", accounts)
         if (!projectLinks.add(payment.operationId)) invalid()
         if (payment.operationId == "f07-ledger:$requestId") {
+            val reserveBalance = row.f07OptionalLong("reserveBalanceMinor")
             checkRequest(F07Command.RecordProjectPayment(requestId, item.id, op.getString("accountId"),
-                op.getString("date"), op.f07Long("amountMinor")))
+                op.getString("date"), op.f07Long("amountMinor"), reserveBalance))
             val splits = op.f07Rows("splits").map { ExpenseSplit(it.getString("category"), it.f07Long("minor"), it.f07Text("purposeId")) }
+            val confirmedUses = reserveBalance?.takeIf { it > 0L }
+                ?.let { listOf(ConfirmedReserveUse(project.fundPurpose(), it)) }.orEmpty()
             ledgerLink(F05Command.Record(payment.operationId, op.getString("accountId"), "EXPENSE", op.f07Long("amountMinor"),
-                op.getString("date"), project.name, item.name, splits = splits))
+                op.getString("date"), project.name, item.name, splits = splits, confirmedReserveUses = confirmedUses))
             if (type != "EXPENSE") invalid()
         } else checkRequest(F07Command.LinkProjectPayment(requestId, payment))
         val replacements = operations.values.filter { it.f07Text("originalId") == payment.operationId &&

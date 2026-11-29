@@ -91,7 +91,7 @@ class F06Repository(private val db:WealthDatabase) {
   val owned=descendants(ids,ops)
   return checkedSum(ops.filter { !it.voided && (month==null || (it.bookedDate ?: it.date).startsWith(month)) && (currency==null || currencyCache[it.accountId]==currency.name) }.map { op ->
    when {
-    op.id in owned && (op.type in setOf("EXPENSE","INCOME","DEBT_PAYMENT") || op.type == "CREDIT_PURCHASE" && op.previouslyDeducted) -> op.amountMinor
+    op.id in owned && (op.type in setOf("EXPENSE","INCOME","DEBT_PAYMENT") || op.type == "CREDIT_PURCHASE" && op.previouslyDeducted) -> if(op.type in setOf("EXPENSE","CREDIT_PURCHASE")) op.expenseMinor else op.amountMinor
     op.type=="REFUND" && op.originalId in owned && ops.find { it.id==op.originalId }?.type=="EXPENSE" -> -op.amountMinor
     op.type in setOf("CREDIT_PAYMENT","FX_CREDIT_PAYMENT") -> checkedSum(op.creditAllocations.filter { it.purchaseId in owned }.map { it.sourceMinor ?: it.minor })
     else -> 0
@@ -105,17 +105,17 @@ class F06Repository(private val db:WealthDatabase) {
    if(o.splits.isEmpty()) return if(categoryMatches(o.category)) minor else 0
    var cumulative=0L
    var previous=0L
-   val total=java.math.BigInteger.valueOf(o.amountMinor)
+   val total=java.math.BigInteger.valueOf(o.expenseMinor)
    return checkedSum(o.splits.map { split ->
-    cumulative=Math.addExact(cumulative,split.minor)
+    cumulative=Math.addExact(cumulative,kotlin.math.abs(split.minor))
     val end=java.math.BigInteger.valueOf(cumulative).multiply(java.math.BigInteger.valueOf(minor)).divide(total).longValueExact()
     val part=end-previous; previous=end; if(categoryMatches(split.category)) part else 0
    })
   }
   return checkedSum(ops.filter { !it.voided && (it.bookedDate ?: it.date).startsWith(month) }.map { o ->
    when(o.type) {
-    "EXPENSE" -> amount(o,o.amountMinor)
-    "CREDIT_PURCHASE" -> if(cashOnly && !o.previouslyDeducted) 0 else amount(o,o.amountMinor)
+    "EXPENSE" -> amount(o,o.expenseMinor)
+    "CREDIT_PURCHASE" -> if(cashOnly && !o.previouslyDeducted) 0 else amount(o,o.expenseMinor)
     "REFUND" -> ops.find { it.id==o.originalId }?.let { original ->
      if(cashOnly && original.type=="CREDIT_PURCHASE") 0 else {
       val prior=checkedSum(ops.takeWhile { it.id!=o.id }.filter { it.type=="REFUND" && it.originalId==original.id && !it.voided }.map { it.amountMinor })
@@ -185,7 +185,22 @@ class F06Repository(private val db:WealthDatabase) {
     }
    }
    is F06Command.CopyPeriod -> { YearMonth.parse(c.targetMonth); if(c.sourceMonth==c.targetMonth) fail("Choose a different period"); if(p.rows("plans").any { it.getString("month")==c.targetMonth }) fail("Target period already prepared"); val source=p.rows("plans").filter { it.getString("month")==c.sourceMonth }.maxByOrNull { it.getInt("version") } ?: fail("Unknown source period"); p.appendRow("plans",json(plan(source).copy(month=c.targetMonth,version=1,effectiveDate=c.targetMonth+"-01",reason="Copied from "+c.sourceMonth))); if(p.rows("opened").none { it.getString("month")==c.targetMonth }) p.appendRow("opened",obj("month" to c.targetMonth)); generate(p,c.targetMonth) }
-   is F06Command.ConfirmAmount -> { if(c.minor<0) fail("Confirmed amount cannot be negative"); val o=findOccurrence(p,c.occurrenceId); val item=occurrence(p,o,ledger.snapshot().operations); if(c.minor<item.paymentTotalMinor-item.paymentPendingMinor) fail("Confirmed amount is below paid amount"); val t=occurrenceTemplate(p,o); if(t?.householdTotalMinor!=null) { o.put("confirmedGrossMinor",c.minor); o.put("confirmedMinor",PlanningMath.ownShare(c.minor,t.ownPercent,t.ownFixedMinor?.coerceAtMost(c.minor))) } else o.put("confirmedMinor",c.minor) }
+   is F06Command.ConfirmAmount -> {
+    if(c.minor<0) fail("Confirmed amount cannot be negative")
+    val row=findOccurrence(p,c.occurrenceId)
+    val item=occurrence(p,row,ledger.snapshot().operations)
+    if(c.minor<item.paymentTotalMinor-item.paymentPendingMinor) fail("Confirmed amount is below paid amount")
+    val template=occurrenceTemplate(p,row)
+    val history=row.optJSONArray("confirmedAmounts") ?: JSONArray().also { amounts ->
+     if (item.confirmedMinor != null) amounts.put(item.paymentTotalMinor)
+     row.put("confirmedAmounts",amounts)
+    }
+    if (history.length() == 0 || history.getLong(history.length() - 1) != c.minor) history.put(c.minor)
+    if(template?.householdTotalMinor!=null) {
+     row.put("confirmedGrossMinor",c.minor)
+     row.put("confirmedMinor",PlanningMath.ownShare(c.minor,template.ownPercent,template.ownFixedMinor?.coerceAtMost(c.minor)))
+    } else row.put("confirmedMinor",c.minor)
+   }
    is F06Command.ConfirmPreviouslyDeducted -> {
     val row = findOccurrence(p,c.occurrenceId)
     val item = occurrence(p,row,ledger.snapshot().operations)
@@ -293,7 +308,7 @@ class F06Repository(private val db:WealthDatabase) {
   }
  }
  private fun findOccurrence(p:JSONObject,id:String)=p.rows("occurrences").find { it.getString("id")==id && !it.optBoolean("suppressed") } ?: fail("Unknown occurrence")
- private fun net(id:String,ops:List<OperationDetail>):Long { val o=ops.find { it.id==id } ?: return 0; if(o.voided) { return ops.filter { it.originalId==id && it.type in setOf("INCOME","EXPENSE","CREDIT_PURCHASE") }.map { net(it.id,ops) }.let(::checkedSum) }; return o.amountMinor-o.refundedMinor }
+ private fun net(id:String,ops:List<OperationDetail>):Long { val o=ops.find { it.id==id } ?: return 0; if(o.voided) { return ops.filter { it.originalId==id && it.type in setOf("INCOME","EXPENSE","CREDIT_PURCHASE") }.map { net(it.id,ops) }.let(::checkedSum) }; return (if(o.type in setOf("EXPENSE","CREDIT_PURCHASE")) o.expenseMinor else o.amountMinor)-o.refundedMinor }
  private fun occurrence(p: JSONObject, o: JSONObject, ops: List<OperationDetail>): PlannedOccurrence {
   val ids = o.getJSONArray("paymentIds").strings()
   val prior = previouslyDeductedPayments(o)
@@ -313,7 +328,12 @@ class F06Repository(private val db:WealthDatabase) {
    (ownTotal - ownPaid).coerceAtLeast(0), o.nullText("suggestedAccountId"), o.nullText("purposeId"),
    pending > 0 && LocalDate.parse(due) < LocalDate.now(BusinessTime.zone), ids, o.getString("financingMonth"),
    ownShareOfPayment(cashActual(ids, ops, null, currency), ownTotal, grossTotal), prior.isNotEmpty(),
-   grossTotal, pending, template?.householdTotalMinor != null)
+   grossTotal, pending, template?.householdTotalMinor != null,
+   confirmations = prior.map { OccurrenceConfirmation(it.getString("date"), it.getLong("minor"), it.getString("accountId")) },
+   confirmedAmounts = o.optJSONArray("confirmedAmounts")?.let { amounts ->
+    List(amounts.length()) { amounts.getLong(it) }
+   } ?: listOfNotNull(confirmed?.let { grossTotal }),
+   salaryRevisionId = o.f07Text("salaryRevisionId"))
  }
  companion object {
   internal fun empty()=obj("payloadVersion" to 1,"plans" to JSONArray(),"templates" to JSONArray(),"salaries" to JSONArray(),"opened" to JSONArray(),"occurrences" to JSONArray(),"reminders" to obj("enabled" to false,"daysBefore" to 1,"hour" to 9))
@@ -433,7 +453,7 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
    // A corrected payment must retain currency and financial nature throughout its replacement chain.
    fun replacements(parent:String):List<JSONObject> = operations.filter { !it.isNull("originalId") && it.getString("originalId")==parent && it.getString("type") in setOf("INCOME","EXPENSE","CREDIT_PURCHASE") }.flatMap { listOf(it)+replacements(it.getString("id")) }
    val family=listOf(op)+replacements(payment); family.drop(1).forEach { if(!links.add(it.getString("id"))) fail("Replacement allocated more than once") }
-   family.forEach { r -> if(!r.getBoolean("voided")) netPaid=netPaid.add(java.math.BigInteger.valueOf(integer(r,"amountMinor"))).subtract(java.math.BigInteger.valueOf(integer(r,"refundedMinor"))) }
+   family.forEach { r -> if(!r.getBoolean("voided")) netPaid=netPaid.add(java.math.BigInteger.valueOf(integer(r,if(r.getString("type") in setOf("EXPENSE","CREDIT_PURCHASE")) "expenseMinor" else "amountMinor"))).subtract(java.math.BigInteger.valueOf(integer(r,"refundedMinor"))) }
    replacements(payment).forEach { r -> if(r.getString("type")!=op.getString("type") || accounts.none { it.id==r.getString("accountId") && it.currency==currency.name }) fail("Correction changes linked payment nature or currency") }
   }
   if (!o.isNull("additionalPreviouslyDeducted") && o.isNull("previouslyDeducted")) fail("Missing original confirmation")
@@ -448,6 +468,14 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
   if (!o.isNull("confirmedGrossMinor") && (revision?.householdTotalMinor == null ||
    o.isNull("confirmedMinor") || integer(o,"confirmedGrossMinor") < integer(o,"confirmedMinor"))) fail("Invalid shared payment total")
   val cap=paymentTotal(o, revision); if(netPaid>java.math.BigInteger.valueOf(cap)) fail("Linked payments exceed obligation")
+  if (!o.isNull("confirmedAmounts")) {
+   val values = o.getJSONArray("confirmedAmounts")
+   if (o.isNull("confirmedMinor") || values.length() == 0 ||
+    (0 until values.length()).any { index ->
+     val value = values.get(index)
+     (value !is Int && value !is Long) || (value as Number).toLong() < 0
+    } || values.getLong(values.length() - 1) != cap) fail("Invalid confirmed amount history")
+  }
  }
  val r=p.getJSONObject("reminders"); if(r.get("enabled") !is Boolean) fail("Invalid reminder state"); if(integer(r,"daysBefore") !in -1..31 || (r.getInt("daysBefore") == -1 && reminderExtras(r).isNotEmpty()) || integer(r,"hour") !in 0..23 || reminderExtras(r).any { it !in 0..31 || it == r.getInt("daysBefore") } || reminderExtras(r).distinct().size != reminderExtras(r).size) fail("Invalid reminders")
 }
@@ -514,6 +542,7 @@ internal fun canonicalPlanning(value:Any?):Any = when(value) {
      else -> false
     }
     is ReminderPreference -> field.name == "additionalDays" && value.additionalDays.isEmpty()
+    is F07Command.RecordProjectPayment -> field.name == "reserveBalanceMinor" && value.reserveBalanceMinor == null
     is RecurringTemplate -> field.name == "category" && value.category == null
     else -> false
    }

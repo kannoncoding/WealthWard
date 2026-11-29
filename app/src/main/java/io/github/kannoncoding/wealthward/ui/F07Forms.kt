@@ -2,6 +2,11 @@ package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import io.github.kannoncoding.wealthward.data.projectFundId
 import io.github.kannoncoding.wealthward.domain.*
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -35,6 +40,7 @@ internal fun f07Title(action: String) = when (action) {
 ) {
  val f = Fields(draft, busy)
  val cash = ledger.accounts.filter { !it.archived && it.kind == "CASH" }
+ var pendingPayment by remember(action, subject) { mutableStateOf<F07Command.RecordProjectPayment?>(null) }
  val command = when (action) {
   "f07debt", "f07maturity", "f07verify", "f07installment", "f07extra" -> DebtFields(action, subject, plan, cash, f)
   "f07editLoan" -> plan.debts.find { it.debt.id == subject && it.debt.kind == DebtKind.PERSONAL_LOAN }
@@ -46,7 +52,20 @@ internal fun f07Title(action: String) = when (action) {
  }
  if (command == null) Text(localized("El registro solicitado no está disponible."))
  else Action(localized("Guardar"), enabled = !busy) {
-  runCatching(command).onSuccess(submit).onFailure { onError(it.message ?: localized("Revisa los datos.")) }
+  runCatching(command).onSuccess {
+   if (it is F07Command.RecordProjectPayment && (it.reserveBalanceMinor ?: 0L) > 0L) pendingPayment = it
+   else submit(it)
+  }.onFailure { onError(it.message ?: localized("Revisa los datos.")) }
+ }
+ pendingPayment?.let { payment ->
+  val account = cash.find { it.id == payment.accountId }
+  val project = plan.projects.find { it.items.any { item -> item.item.id == payment.itemId } }?.project
+  if (account != null && project != null) {
+   val balance = requireNotNull(payment.reserveBalanceMinor)
+   ReserveUseDialog(account, listOf(ReserveUsePreview(project.name, balance, minOf(balance, payment.minor))),
+    dismiss = { pendingPayment = null }, confirm = { pendingPayment = null; submit(payment) },
+    unassignedMinor = (payment.minor - balance).coerceAtLeast(0L))
+  }
  }
  Action(localized("Volver"), enabled = !busy, onClick = cancel)
 }
@@ -413,13 +432,17 @@ private fun Fields.optionalAmount(key: String, label: String): Long? =
  }
  Text(localized("Registra el pago una sola vez. Si ya aparece en Movimientos, usa Vincular pago existente."))
  val account = f.account("account", localized("Cuenta de origen"), cash.filter { it.currency == project.currency })
+ val reserved = ledger.funds.find { it.id == projectFundId(project.id) }?.balances
+  ?.find { it.accountId == account }?.minor ?: 0L
  f.calendar("date", localized("Fecha real del pago"), today())
  f.text("amount", localized("Importe pagado"), numeric = true)
+ val useReserve = reserved > 0L && f.check("useReserve:$account", localized("Usar la reserva del proyecto"))
  val confirmed = f.check("confirmed", localized("Confirmo que este pago realmente ocurrió"))
  return {
   require(confirmed) { localized("Confirma el pago real.") }
   require(account.isNotBlank()) { localized("Elige una cuenta de origen.") }
-  F07Command.RecordProjectPayment(f.draft.request(), item.id, account, f.date(), f.amount())
+  F07Command.RecordProjectPayment(f.draft.request(), item.id, account, f.date(), f.amount(),
+   reserveBalanceMinor = if (useReserve) reserved else 0L)
  }
 }
 

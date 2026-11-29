@@ -146,7 +146,8 @@ class FinanceRepository(private val db: WealthDatabase) {
                 val date = if (t.id in workspaceOperations) BusinessTime.date(instant) else LocalDate.parse(t.businessDate)
                 val legs = postingsByTransaction[t.id].orEmpty().map { PostingLeg(it.accountId, Money(it.minor, Currency.valueOf(it.currency))) }
                 if (workspaceOperations[t.id]?.optBoolean("previouslyDeducted") != true) {
-                    validateAccounts(PostingRequest(t.id, instant, date, FinancialType.valueOf(t.type), legs, t.periodId, t.expenseMinor), accountById)
+                    validateAccounts(PostingRequest(t.id, instant, date, FinancialType.valueOf(t.type), legs, t.periodId, t.expenseMinor), accountById,
+                        allowNegativeIncome = t.id in workspaceOperations)
                 } else if (t.type !in setOf("EXPENSE", "CREDIT_PURCHASE", "REVERSAL") || legs.isNotEmpty()) {
                     throw DomainFailure.Invalid("Invalid already deducted expense")
                 }
@@ -232,7 +233,7 @@ private fun JSONObject.strictLong(key: String): Long {
     return (value as Number).toLong()
 }
 
-private fun validateAccounts(request: PostingRequest, accounts: Map<String, AccountEntity>) {
+private fun validateAccounts(request: PostingRequest, accounts: Map<String, AccountEntity>, allowNegativeIncome: Boolean = false) {
     request.validate()
     request.legs.forEach {
         val account = accounts[it.accountId] ?: throw DomainFailure.Invalid("Unknown account")
@@ -252,8 +253,8 @@ private fun validateAccounts(request: PostingRequest, accounts: Map<String, Acco
     if (request.type == FinancialType.DEBT_ADJUSTMENT &&
         (request.expenseMinor != 0L || request.legs.size != 1 || accounts.getValue(request.legs.single().accountId).kind != "TERM_DEBT"))
         throw DomainFailure.Invalid("Term debt adjustment requires one liability leg")
-    if (request.type == FinancialType.INCOME && (request.expenseMinor != 0L || request.legs.any { accounts.getValue(it.accountId).kind != "CASH" || it.amount.minor <= 0 }))
-        throw DomainFailure.Invalid("Income must increase cash and cannot count as expense")
+    if (request.type == FinancialType.INCOME && (request.expenseMinor != 0L || request.legs.any { accounts.getValue(it.accountId).kind != "CASH" || (!allowNegativeIncome && it.amount.minor < 0) }))
+        throw DomainFailure.Invalid("Invalid cash income posting")
     if (request.type == FinancialType.EXPENSE) {
         val magnitude = request.legs.fold(BigInteger.ZERO) { sum, leg -> sum.subtract(BigInteger.valueOf(leg.amount.minor)) }
         if (request.legs.any { accounts.getValue(it.accountId).kind != "CASH" || it.amount.minor >= 0 } || request.legs.map { it.amount.currency }.distinct().size != 1 || magnitude != BigInteger.valueOf(request.expenseMinor))

@@ -7,11 +7,12 @@ import java.math.RoundingMode
 private val dotDecimal = Regex("""(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)""")
 private val commaDecimal = Regex("""(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+),[0-9]+""")
 
-internal fun parseFxDecimal(input: String): BigDecimal? {
- val value = input.trim()
+internal fun parseFxDecimal(input: String, signed: Boolean = false): BigDecimal? {
+ val value = input.trim().replace('−', '-')
+ val magnitude = if (signed) value.removePrefix("-") else value
  return when {
-  dotDecimal.matches(value) -> value.toBigDecimalOrNull()
-  commaDecimal.matches(value) -> value.replace(".", "").replace(',', '.').toBigDecimalOrNull()
+  dotDecimal.matches(magnitude) -> value.toBigDecimalOrNull()
+  commaDecimal.matches(magnitude) -> value.replace(".", "").replace(',', '.').toBigDecimalOrNull()
   else -> null
  }
 }
@@ -40,11 +41,43 @@ data class CreditPaymentAllocation(val purchaseId: String, val minor: Long, val 
 enum class CashAccountSubtype { SAVINGS, PENSION, ASSOCIATION, OTHER }
 data class AccountDetail(val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingDate: String?, val archived: Boolean, val balanceMinor: Long, val reservedMinor: Long, val unassignedMinor: Long, val heldMinor: Long, val reserves: List<ReserveBalance>, val lastReconciliation: ReconciliationDetail?, val creditLimitMinor: Long = 0, val openingMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null)
 data class ReserveBalance(val accountId: String, val purposeId: String, val name: String, val minor: Long)
-data class OperationDetail(val id: String, val date: String, val type: String, val accountId: String, val destinationId: String?, val amountMinor: Long, val destinationMinor: Long?, val merchant: String, val category: String, val notes: String, val splits: List<ExpenseSplit>, val originalId: String?, val voided: Boolean, val refundedMinor: Long, val expenseMinor: Long, val feeMinor: Long = 0, val rate: String? = null, val rateSource: String? = null, val bookedDate: String? = null, val rateDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val settledMinor: Long = 0, val creditAllocations: List<CreditPaymentAllocation> = emptyList(), val previouslyDeducted: Boolean = false)
+data class ReserveEffect(val accountId: String, val purposeId: String, val minor: Long)
+
+data class OperationDetail(val id: String, val date: String, val type: String, val accountId: String, val destinationId: String?, val amountMinor: Long, val destinationMinor: Long?, val merchant: String, val category: String, val notes: String, val splits: List<ExpenseSplit>, val originalId: String?, val voided: Boolean, val refundedMinor: Long, val expenseMinor: Long, val feeMinor: Long = 0, val rate: String? = null, val rateSource: String? = null, val bookedDate: String? = null, val rateDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val settledMinor: Long = 0, val creditAllocations: List<CreditPaymentAllocation> = emptyList(), val previouslyDeducted: Boolean = false, val reserveEffects: List<ReserveEffect> = emptyList())
 data class HoldDetail(val id: String, val accountId: String, val minor: Long, val merchant: String, val date: String, val status: String)
-data class ReconciliationDetail(val id: String, val accountId: String, val cutDate: String, val balanceType: String, val observedMinor: Long, val recordedMinor: Long, val differenceMinor: Long, val reviewedIds: List<String>, val status: String, val reason: String)
+data class ReconciliationDetail(val id: String, val accountId: String, val cutDate: String, val balanceType: String, val observedMinor: Long, val recordedMinor: Long, val differenceMinor: Long, val reviewedIds: List<String>, val status: String, val reason: String, val applied: Boolean = false)
 data class AuditDetail(val requestId: String, val action: String, val subjectId: String, val reason: String)
-data class F05Snapshot(val accounts: List<AccountDetail> = emptyList(), val operations: List<OperationDetail> = emptyList(), val holds: List<HoldDetail> = emptyList(), val reconciliations: List<ReconciliationDetail> = emptyList(), val audit: List<AuditDetail> = emptyList(), val categories: List<LedgerCategory> = emptyList())
+enum class ReserveFundKind { PURPOSE, SAVING, PROJECT }
+
+data class ReserveFund(
+ val id: String,
+ val purposeId: String,
+ val name: String,
+ val kind: ReserveFundKind,
+ val balances: List<ReserveBalance>,
+ val preferredAccountId: String? = null,
+ val archived: Boolean = false,
+ val currency: Currency? = null,
+ val group: String? = null,
+ val targetMinor: Long? = null,
+ val targetDate: String? = null,
+ val priority: Int? = null,
+ val monthlyMinor: Long? = null,
+)
+
+data class ReserveFundDetails(
+ val name: String,
+ val preferredAccountId: String?,
+ val group: String? = null,
+ val targetMinor: Long? = null,
+ val targetDate: String? = null,
+ val priority: Int? = null,
+ val monthlyMinor: Long? = null,
+)
+
+data class ConfirmedReserveUse(val purposeId: String, val balanceMinor: Long)
+
+data class F05Snapshot(val accounts: List<AccountDetail> = emptyList(), val operations: List<OperationDetail> = emptyList(), val holds: List<HoldDetail> = emptyList(), val reconciliations: List<ReconciliationDetail> = emptyList(), val audit: List<AuditDetail> = emptyList(), val categories: List<LedgerCategory> = emptyList(), val funds: List<ReserveFund> = emptyList())
 data class ImportRow(val rowId: String, val rawAccount: String, val rawContent: String, val rawNotes: String, val accountId: String?, val confirmedOpeningMinor: Long?, val openingDate: String?, val confirmedReserveMinor: Long? = null, val purposeId: String? = null, val purposeName: String? = null, val confirmed: Boolean = false, val editedContent: String? = null, val editedNotes: String? = null)
 data class ImportIssue(val rowId: String, val message: String)
 sealed interface F05Command {
@@ -66,14 +99,22 @@ sealed interface F05Command {
   val customTypeName: String? = null,
  ): F05Command
  data class ArchiveAccount(override val requestId: String, val accountId: String, val archived: Boolean = true): F05Command
- data class Record(override val requestId: String, val accountId: String, val type: String, val amountMinor: Long, val date: String, val merchant: String, val category: String, val notes: String = "", val splits: List<ExpenseSplit> = emptyList(), val bookedDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val previouslyDeducted: Boolean = false): F05Command
+ data class Record(override val requestId: String, val accountId: String, val type: String, val amountMinor: Long, val date: String, val merchant: String, val category: String, val notes: String = "", val splits: List<ExpenseSplit> = emptyList(), val bookedDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val previouslyDeducted: Boolean = false, val confirmedReserveUses: List<ConfirmedReserveUse> = emptyList()): F05Command
+ data class EditFund(override val requestId: String, val fundId: String, val details: ReserveFundDetails): F05Command
+ data class ArchiveFund(override val requestId: String, val fundId: String): F05Command
  data class Correct(override val requestId: String, val operationId: String, val replacement: Record, val reason: String): F05Command
+ data class CorrectTransfer(
+  override val requestId: String, val operationId: String, val amountMinor: Long,
+  val destinationMinor: Long, val reason: String, val creditAllocations: List<CreditPaymentAllocation>? = null
+ ): F05Command
  data class Void(override val requestId: String, val operationId: String, val reason: String): F05Command
  data class Refund(override val requestId: String, val operationId: String, val amountMinor: Long, val date: String, val reason: String, val bookedDate: String? = null): F05Command
  data class Transfer(override val requestId: String, val sourceId: String, val destinationId: String, val amountMinor: Long, val destinationMinor: Long, val date: String, val feeMinor: Long = 0, val purposeId: String? = null, val rate: String? = null, val rateSource: String? = null, val notes: String = "", val bookedDate: String? = null, val rateDate: String? = null, val creditAllocations: List<CreditPaymentAllocation> = emptyList()): F05Command
  data class FundReserve(override val requestId: String, val accountId: String, val purposeId: String, val name: String, val amountMinor: Long): F05Command
  data class Redistribute(override val requestId: String, val accountId: String, val fromPurposeId: String, val toPurposeId: String, val toName: String, val amountMinor: Long): F05Command
  data class Reconcile(override val requestId: String, val accountId: String, val cutDate: String, val balanceType: String, val observedMinor: Long, val reviewedIds: List<String>, val holdsKnown: Boolean = false): F05Command
+ data class EditReconciliation(override val requestId: String, val reconciliationId: String, val values: Reconcile): F05Command
+ data class DeleteReconciliation(override val requestId: String, val reconciliationId: String): F05Command
  data class ResolveDifference(override val requestId: String, val reconciliationId: String, val reason: String): F05Command
  data class CreateHold(override val requestId: String, val accountId: String, val amountMinor: Long, val merchant: String, val date: String): F05Command
  data class ReleaseHold(override val requestId: String, val holdId: String): F05Command

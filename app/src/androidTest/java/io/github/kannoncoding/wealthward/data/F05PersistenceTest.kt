@@ -138,6 +138,89 @@ class F05PersistenceTest {
    repo.restoreFixture(repo.exportFixture())
   } finally { db.close() }
  }
+ @Test fun signedEntriesAndTransferCorrectionsRestoreWithoutChangingTheirDirection() = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash(amount = 1_000)
+   ledger.cash(id = "b", amount = 0)
+   ledger.cash(id = "dollars", amount = 1_000, currency = Currency.USD)
+
+   val expense = F05Command.Record("signed-expense", "a", "EXPENSE", -200, day, "Food", "Groceries",
+    splits = listOf(ExpenseSplit("Groceries", -200)))
+   ledger.execute(expense)
+   ledger.execute(F05Command.Record("reduced-income", "dollars", "INCOME", -100, day, "Payroll", "Income"))
+   ledger.execute(F05Command.Transfer("signed-transfer", "a", "b", -150, 150, day))
+   ledger.execute(F05Command.CorrectTransfer("transfer-edit", "signed-transfer", -120, 120, "Correct amount"))
+   ledger.execute(F05Command.Correct("expense-edit", expense.requestId,
+    expense.copy(requestId = "expense-edit:replacement", amountMinor = -300, splits = listOf(ExpenseSplit("Groceries", -300))), "Correct amount"))
+   ledger.execute(F05Command.Refund("expense-refund", "expense-edit:replacement", 50, day, "Partial refund"))
+
+   val fixture = repo.exportFixture()
+   repo.restoreFixture(fixture)
+   assertEquals(fixture, repo.exportFixture())
+   val snapshot = ledger.snapshot()
+   assertEquals(mapOf("a" to 630L, "b" to 120L, "dollars" to 900L), snapshot.accounts.associate { it.id to it.balanceMinor })
+   val operations = snapshot.operations.associateBy { it.id }
+   assertEquals(-300L, operations.getValue("expense-edit:replacement").amountMinor)
+   assertEquals(-300L, operations.getValue("expense-edit:replacement").splits.single().minor)
+   assertEquals(-100L, operations.getValue("reduced-income").amountMinor)
+   assertEquals(-120L, operations.getValue("transfer-edit:replacement").amountMinor)
+   assertEquals(250L, db.ledger().transactions().sumOf { it.expenseMinor })
+  } finally { db.close() }
+ }
+ @Test fun signedPaymentCorrectionsReplaceAllocationsAndKeepTheirAuditHistory() = runBlocking {
+  for (currency in listOf(Currency.CRC, Currency.USD)) {
+   val db = database()
+   try {
+    val repo = FinanceRepository(db)
+    val ledger = repo.workspace
+    val fx = currency == Currency.USD
+    val sourceMultiplier = if (fx) 2L else 1L
+    ledger.cash(amount = 10_000)
+    ledger.cash(id = "card", amount = 0, currency = currency, kind = "LIABILITY")
+    ledger.execute(F05Command.FundReserve("fund", "a", "food", "Food", 5_000))
+    ledger.execute(F05Command.Record("one", "card", "CREDIT_PURCHASE", 1_000, day, "Market", "Food"))
+    ledger.execute(F05Command.Record("two", "card", "CREDIT_PURCHASE", 1_000, day, "Market", "Food"))
+    ledger.execute(F05Command.Transfer("payment", "a", "card", -500 * sourceMultiplier, 500, day,
+     rate = if (fx) "0.5" else null, rateSource = if (fx) "Bank" else null,
+     creditAllocations = listOf(
+      CreditPaymentAllocation("one", 300, "food", 300 * sourceMultiplier),
+      CreditPaymentAllocation("two", 200, sourceMinor = 200 * sourceMultiplier)
+     )))
+    val original = repo.exportFixture()
+    val replacement = CreditPaymentAllocation("one", 700, "food", 700 * sourceMultiplier)
+    val correction = F05Command.CorrectTransfer("edit", "payment", -700 * sourceMultiplier, 700, "Correct amount",
+     listOf(replacement))
+
+    fails { ledger.execute(correction.copy(creditAllocations = listOf(replacement.copy(minor = 699)))) }
+    fails { ledger.execute(correction.copy(creditAllocations = listOf(replacement.copy(sourceMinor = 1)))) }
+    fails { ledger.execute(correction.copy(amountMinor = -1_001 * sourceMultiplier, destinationMinor = 1_001,
+     creditAllocations = listOf(replacement.copy(minor = 1_001, sourceMinor = 1_001 * sourceMultiplier)))) }
+    assertEquals(original, repo.exportFixture())
+    ledger.execute(correction)
+    ledger.execute(correction)
+
+    val fixture = repo.exportFixture()
+    repo.restoreFixture(fixture)
+    assertEquals(fixture, repo.exportFixture())
+    val snapshot = ledger.snapshot()
+    val operations = snapshot.operations.associateBy { it.id }
+    assertTrue(operations.getValue("payment").voided)
+    assertEquals(listOf(300L, 200L), operations.getValue("payment").creditAllocations.map { it.minor })
+    assertEquals("payment", operations.getValue("edit:reversal").originalId)
+    assertEquals("payment", operations.getValue("edit:replacement").originalId)
+    assertEquals(-700 * sourceMultiplier, operations.getValue("edit:replacement").amountMinor)
+    assertEquals(listOf(replacement), operations.getValue("edit:replacement").creditAllocations)
+    assertEquals(700L, operations.getValue("one").settledMinor)
+    assertEquals(0L, operations.getValue("two").settledMinor)
+    assertEquals(10_000 - 700 * sourceMultiplier, snapshot.accounts.first { it.id == "a" }.balanceMinor)
+    assertEquals(5_000 - 700 * sourceMultiplier, snapshot.accounts.first { it.id == "a" }.reservedMinor)
+    assertEquals(-1_300L, snapshot.accounts.first { it.id == "card" }.balanceMinor)
+   } finally { db.close() }
+  }
+ }
  @Test fun oracleT01T02T04T17ReserveExpenseRedistributionAndPartialRefund() = runBlocking {
   val db=database(); val r=FinanceRepository(db).workspace
   r.cash(); r.execute(F05Command.FundReserve("fund","a","essentials","Essentials",46000000))
@@ -150,6 +233,32 @@ class F05PersistenceTest {
   assertEquals(1000000,db.ledger().transactions().sumOf { it.expenseMinor })
   assertEquals(49000000,r.snapshot().accounts.single().balanceMinor)
   db.close()
+ }
+ @Test fun staleReserveConfirmationLeavesBalancesAndLedgerUntouched() = runBlocking {
+  val db = database()
+  try {
+   val ledger = F05Repository(db)
+   ledger.cash(amount = 1_000)
+   ledger.execute(F05Command.FundReserve("fund", "a", "food", "Food", 400))
+   val expense = F05Command.Record("expense", "a", "EXPENSE", 100, day, "Grocer", "Food",
+    splits = listOf(ExpenseSplit("Food", 100, "food")),
+    confirmedReserveUses = listOf(ConfirmedReserveUse("food", 400)))
+   ledger.execute(F05Command.FundReserve("fund-more", "a", "food", "Food", 50))
+   val before = ledger.snapshot()
+   val postings = db.ledger().postings()
+   fails { ledger.execute(expense) }
+   assertEquals(before, ledger.snapshot())
+   assertEquals(postings, db.ledger().postings())
+
+   val confirmed = expense.copy(confirmedReserveUses = listOf(ConfirmedReserveUse("food", 450)))
+   ledger.execute(confirmed)
+   ledger.execute(confirmed)
+   val account = ledger.snapshot().accounts.single()
+   assertEquals(900L, account.balanceMinor)
+   assertEquals(350L, account.reservedMinor)
+   assertEquals(550L, account.unassignedMinor)
+   assertEquals(100L, db.ledger().transactions().sumOf { it.expenseMinor })
+  } finally { db.close() }
  }
  @Test fun oracleT03OwnTransferWithdrawalConservesEachCurrencyAndCountsNoPurchase() = runBlocking {
   val db=database(); val r=FinanceRepository(db).workspace
@@ -173,6 +282,31 @@ class F05PersistenceTest {
   assertEquals(0,db.ledger().transactions().sumOf { it.expenseMinor })
   assertEquals("ADJUSTED",r.snapshot().reconciliations.single().status)
   db.close()
+ }
+ @Test fun pendingReconciliationCanChangeUntilAdjustment() = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val r = repo.workspace
+   r.cash()
+   val first = F05Command.Reconcile("cut", "a", day, "BOOKED", 49900000, emptyList())
+   r.execute(first)
+   val edit = F05Command.EditReconciliation("editCut", "cut", first.copy(observedMinor = 49800000))
+   r.execute(edit)
+   r.execute(edit)
+   assertEquals(-200000, r.snapshot().reconciliations.single().differenceMinor)
+   assertTrue(db.ledger().postings().isEmpty())
+   r.execute(F05Command.DeleteReconciliation("removeCut", "cut"))
+   assertTrue(r.snapshot().reconciliations.isEmpty())
+   r.execute(first.copy(requestId = "finalCut"))
+   r.execute(F05Command.ResolveDifference("apply", "finalCut", "Confirmed"))
+   fails { r.execute(edit.copy(requestId = "lateEdit", reconciliationId = "finalCut")) }
+   fails { r.execute(F05Command.DeleteReconciliation("lateDelete", "finalCut")) }
+   val snapshot = r.snapshot()
+   assertTrue(snapshot.reconciliations.single().applied)
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(snapshot, r.snapshot())
+  } finally { db.close() }
  }
  @Test fun durableIdempotencyDistinguishesRetriesFromLegitimateIdenticalPurchases() = runBlocking {
   val name="f05-idempotency.db";context.deleteDatabase(name)

@@ -180,6 +180,46 @@ class F07UiTest {
   assertEquals(37000000L, runBlocking { ledger.snapshot() }.accounts.filter { it.kind == "CASH" }.sumOf { it.balanceMinor })
  }
 
+ @Test fun projectPaymentUsesReserveOnlyAfterConfirmation() {
+  val initial = runBlocking {
+   repo.execute(F07Command.SaveProject("project", Project("project", "Proyecto de prueba", "Hogar", Currency.CRC, 900000)))
+   repo.execute(F07Command.SaveProjectItem("item", ProjectItem("item", "project", "Materiales", 900000)))
+   ledger.execute(F05Command.FundReserve("project-funds", "a", projectFundId("project"), "Proyecto de prueba", 40000))
+   repo.snapshot(month) to ledger.snapshot()
+  }
+  ui.runOnIdle { commitments.value = initial.first; cash.value = initial.second }
+  fun enterPayment() {
+   open("f07projectpay", "item")
+   ui.onNodeWithContentDescription("Cuenta de origen").performScrollTo().performClick()
+   ui.onNode(hasText("Cuenta de prueba · CRC") and hasAnyAncestor(isPopup())).performClick()
+   ui.selectCalendarDate("Fecha real del pago", "2027-02-10")
+   text("Importe pagado", "500")
+   click("Confirmo que este pago realmente ocurrió")
+  }
+  enterPayment()
+  click("Usar la reserva del proyecto")
+  click("Guardar")
+  val title = localized("Confirmar uso de fondos")
+  ui.onNodeWithText(title).assertIsDisplayed()
+  ui.onNode(hasText(localized("Cancelar")) and hasAnyAncestor(isDialog())).performClick()
+  assertEquals(initial.second, runBlocking { ledger.snapshot() })
+
+  click("Usar la reserva del proyecto")
+  save()
+  assertEquals(40000L, runBlocking { ledger.snapshot() }.funds.single { it.id == projectFundId("project") }.balances.single().minor)
+
+  enterPayment()
+  click("Usar la reserva del proyecto")
+  click("Guardar")
+  ui.onNodeWithText(title).assertIsDisplayed()
+  ui.onNodeWithText(localized("Dinero sin asignar: {0}", money(10000, Currency.CRC))).assertIsDisplayed()
+  ui.onNode(hasText(localized("Confirmar")) and hasAnyAncestor(isDialog())).performClick()
+  ui.waitUntil(10000) { status.value == "Guardado" }
+  val after = runBlocking { ledger.snapshot() }
+  assertEquals(0L, after.funds.single { it.id == projectFundId("project") }.balances.single().minor)
+  assertEquals(29900000L, after.accounts.single { it.id == "a" }.balanceMinor)
+ }
+
  private fun text(label: String, value: String) {
   ui.onNodeWithContentDescription(label).performScrollTo().performTextReplacement(value)
  }
