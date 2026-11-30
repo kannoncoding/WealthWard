@@ -97,6 +97,25 @@ class F06UiTest {
   repo.execute(F06Command.SaveTemplate("template",RecurringTemplate("bill",1,"Servicio de prueba","Hogar",PlanNature.FIXED,100000,Currency.CRC,"2027-02",day=day,suggestedAccountId="a",purposeId=purpose,reason="Alta")))
   repo.execute(F06Command.OpenPeriod("open","2027-02"))
  }
+ @Test fun adjustmentReasonDefaultsAndCustomDraftArePreserved() {
+  val label = "Motivo de este ajuste"
+  val initial = ui.onNodeWithContentDescription(label)
+  initial.performScrollTo().assertTextContains("configuración inicial")
+  text("Salario neto", "2000")
+  click("Guardar"); saved()
+  assertEquals("configuración inicial", snapshot().salaries.single().reason)
+
+  open("f06salary")
+  val date = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/uuuu", java.util.Locale.ROOT))
+  ui.onNodeWithContentDescription(label).performScrollTo().assertTextContains("ajuste $date")
+  text(label, "Ajuste personalizado")
+  click("Cancelar")
+  open("f06salary")
+  ui.onNodeWithContentDescription(label).performScrollTo().assertTextContains("Ajuste personalizado")
+  click("Guardar"); saved()
+  assertTrue(snapshot().salaries.any { it.reason == "Ajuste personalizado" })
+ }
+
  @Test fun weeklySalarySavesTheSelectedWeekday() {
   ui.onNodeWithContentDescription("Frecuencia").performScrollTo().performClick()
   ui.onNodeWithText("Semanal").performClick()
@@ -104,7 +123,7 @@ class F06UiTest {
   ui.onNodeWithContentDescription("Día de pago").performScrollTo().performClick()
   ui.onNodeWithText("Viernes").performClick()
   text("Salario neto","2000")
-  text("Motivo de la versión","Alta de prueba")
+  text("Motivo de este ajuste","Alta de prueba")
   click("Guardar"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("open-weekly","2027-02")) }
   assertEquals("2027-02-05", snapshot().salaries.single().anchorDate)
@@ -112,7 +131,7 @@ class F06UiTest {
   assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
  }
  @Test fun t05SalaryExpectationRequiresRealReceiptAndClosesAtActualAmount() {
-  text("Salario neto","2000"); text("Motivo de la versión","Alta de prueba"); click("Guardar"); saved()
+  text("Salario neto","2000"); text("Motivo de este ajuste","Alta de prueba"); click("Guardar"); saved()
   assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
   runBlocking { repo.execute(F06Command.OpenPeriod("open","2027-02")) }; refresh()
   val occurrence=snapshot().occurrences.single()
@@ -177,11 +196,11 @@ class F06UiTest {
  }
  @Test fun t16FebruaryClampsAndRepeatedOpenRetainsHistoryAfterRevision() {
   open("f06template","FIXED")
-  text("Nombre de la obligación","Cuota de prueba"); text("Monto/Importe propio estimado","1000"); text("Día nominal (1–31)","31"); text("Motivo de esta revisión","Alta de prueba"); click("Guardar"); saved()
+  text("Nombre de la obligación","Cuota de prueba"); text("Monto/Importe propio estimado","1000"); text("Día nominal (1–31)","31"); text("Motivo de este ajuste","Alta de prueba"); click("Guardar"); saved()
   runBlocking { repeat(3) { repo.execute(F06Command.OpenPeriod("open-$it","2027-02")) } }; refresh()
   val item=snapshot().occurrences.single(); assertEquals("2027-02-28",item.dueDate)
   open("f06pay",item.id); click("Registrar abono parcial"); text("Monto/Importe real recibido o pagado","100"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
-  open("f06template",item.templateId); text("Vigente desde · AAAA-MM","2027-03"); text("Monto/Importe propio estimado","2000"); text("Motivo de esta revisión","Revisión futura"); click("Guardar"); saved()
+  open("f06template",item.templateId); text("Vigente desde · AAAA-MM","2027-03"); text("Monto/Importe propio estimado","2000"); text("Motivo de este ajuste","Revisión futura"); click("Guardar"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("march","2027-03")) }
   val rows=snapshot().occurrences
   assertEquals(2,rows.size); assertEquals(100000L,rows.first { it.nominalMonth=="2027-02" }.expectedMinor)
@@ -206,18 +225,18 @@ class F06UiTest {
  }
  @Test fun householdOnlyOwnShareIsSavedAndFuturePauseRetainsOriginal() {
   open("f06template","FIXED"); text("Nombre de la obligación","Hogar compartido"); text("Monto/Importe propio estimado","1"); click("Es un gasto compartido del hogar")
-  text("Total del hogar","3000"); text("Mi Monto/Importe fijo","1200"); text("Motivo de esta revisión","Mi parte acordada"); click("Guardar"); saved()
+  text("Total del hogar","3000"); text("Mi Monto/Importe fijo","1200"); text("Motivo de este ajuste","Mi parte acordada"); click("Guardar"); saved()
   val template=snapshot().templates.single(); assertEquals(120000L,template.minor); assertEquals(300000L,template.householdTotalMinor)
-  open("f06template",template.id); text("Vigente desde · AAAA-MM","2027-03"); click("Pausar desde la vigencia elegida"); text("Motivo de esta revisión","Pausa futura"); click("Guardar"); saved()
+  open("f06template",template.id); text("Vigente desde · AAAA-MM","2027-03"); click("Pausar desde la vigencia elegida"); text("Motivo de este ajuste","Pausa futura"); click("Guardar"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("feb","2027-02")); repo.execute(F06Command.OpenPeriod("march","2027-03")) }
   assertEquals(listOf("2027-02"),snapshot().occurrences.map { it.nominalMonth })
  }
  @Test fun budgetRevisionAndCopyKeepInitialPlanAndNeverCopyMoney() {
   open("f06budget")
-  text("Motivo de la versión","Presupuesto inicial")
+  text("Motivo de este ajuste","Presupuesto inicial")
   text("Categoría 1","Alimentos"); text("Presupuesto 1","1000")
   click("Guardar presupuesto"); saved()
-  open("f06budget"); text("Presupuesto 1","1200"); text("Motivo de la versión","Revisión explícita"); click("Guardar presupuesto"); saved()
+  open("f06budget"); text("Presupuesto 1","1200"); text("Motivo de este ajuste","Revisión explícita"); click("Guardar presupuesto"); saved()
   assertEquals(2,snapshot().plans.size)
   assertEquals(100000L,snapshot().plans.first { it.version==1 }.rows.single().minor)
   assertEquals(120000L,snapshot().plans.first { it.version==2 }.rows.single().minor)

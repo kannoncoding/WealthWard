@@ -94,8 +94,15 @@ class F07Repository(private val db: WealthDatabase) {
             CreditStatementStatus(statement, financial.accounts.first { it.id == statement.accountId }.openingMinor,
                 (statement.statementMinor - cashPaid).coerceAtLeast(0), holdIds)
         }
+        val archived = data.f07Rows("debts").filter { !it.isNull("archive") }.map { opening ->
+            val archive = opening.getJSONObject("archive")
+            val id = opening.getString("id")
+            val entries = data.debtEntries(id)
+            ArchivedDebt(debtStatus(state.debtSchedule(opening.debt(), entries), entries),
+                archive.getString("date"), archive.f07Long("expectedPrincipalMinor"), archive.getString("reason"))
+        }.asReversed()
         F07Snapshot(state.debtStatuses(),
-            savings, projects, statements, data.f07Rows("evidence").map { it.creditEvidence() }, schedule)
+            savings, projects, statements, data.f07Rows("evidence").map { it.creditEvidence() }, schedule, archived)
     }
 
     suspend fun execute(command: F07Command): String = db.withTransaction {
@@ -107,6 +114,9 @@ class F07Repository(private val db: WealthDatabase) {
         }
         var state = load()
         var data = state.commitments()
+        fun activeDebt(id: String): JSONObject = data.f07Row("debts", id).also {
+            if (!it.isNull("archive")) f07Invalid("This debt has been removed from active obligations")
+        }
         val linkId = "f07-ledger:${command.requestId}"
         when (command) {
             is F07Command.CreateDebt -> {
@@ -117,9 +127,20 @@ class F07Repository(private val db: WealthDatabase) {
                 dao.insertAccount(AccountEntity(accountId, debt.name, debt.currency.name, "TERM_DEBT", -debt.openingMinor))
                 data.f07Add("debts", row(debt, command.requestId))
             }
+            is F07Command.ArchiveDebt -> {
+                val opening = activeDebt(command.debtId)
+                val debt = state.revisedDebt(opening.debt())
+                val principal = data.debtEntries(debt.id).lastOrNull { !it.voided }?.resultingPrincipal ?: debt.openingMinor
+                if (principal != command.expectedPrincipalMinor) f07Invalid("The debt balance changed. Review it before deleting.")
+                if (principal != 0L && command.reason.isBlank()) f07Invalid("Enter a reason to delete a debt with a balance")
+                val date = LocalDate.parse(command.date)
+                if (date < LocalDate.parse(debt.openingDate) || date > LocalDate.now(BusinessTime.zone))
+                    f07Invalid("Invalid debt removal date")
+                opening.put("archive", row(command, command.requestId))
+            }
             is F07Command.EditLoan -> {
                 val debt = command.debt
-                val previous = state.revisedDebt(data.f07Row("debts", debt.id).debt())
+                val previous = state.revisedDebt(activeDebt(debt.id).debt())
                 validateLoanEdit(previous, debt, data.debtEntries(debt.id), dao.accounts())
                 val account = dao.accounts().single { it.id == debtAccount(debt.id) }
                 dao.updateAccount(account.copy(name = debt.name, openingMinor = -debt.openingMinor))
@@ -127,7 +148,7 @@ class F07Repository(private val db: WealthDatabase) {
                 edits.put(row(command, command.requestId))
             }
             is F07Command.UpdateDebtMaturity -> {
-                val debt = state.revisedDebt(data.f07Row("debts", command.debtId).debt()).withMaturity(command.maturityDate)
+                val debt = state.revisedDebt(activeDebt(command.debtId).debt()).withMaturity(command.maturityDate)
                 validateDebt(debt, dao.accounts())
                 val lastDueMonth = YearMonth.from(LocalDate.parse(debt.firstDueDate))
                     .plusMonths((debt.remainingMonths - 1L) * debt.intervalMonths).toString()
@@ -139,7 +160,7 @@ class F07Repository(private val db: WealthDatabase) {
             }
             is F07Command.PayDebt -> {
                 val payment = command.payment
-                val debt = state.revisedDebt(data.f07Row("debts", payment.debtId).debt())
+                val debt = state.revisedDebt(activeDebt(payment.debtId).debt())
                 val entries = data.debtEntries(debt.id)
                 val day = LocalDate.parse(payment.date)
                 val principal = entries.lastOrNull { !it.voided }?.resultingPrincipal ?: debt.openingMinor
@@ -159,6 +180,7 @@ class F07Repository(private val db: WealthDatabase) {
             }
             is F07Command.VoidDebtPayment -> {
                 val payment = data.f07Row("payments", command.paymentId)
+                activeDebt(payment.getString("debtId"))
                 val entries = data.debtEntries(payment.getString("debtId"))
                 if (entries.lastOrNull { !it.voided }?.payment?.id != command.paymentId)
                     f07Invalid("Only the latest debt payment can be reversed")
@@ -168,7 +190,7 @@ class F07Repository(private val db: WealthDatabase) {
             }
             is F07Command.VerifyBalance -> {
                 val check = command.balance
-                val debt = state.revisedDebt(data.f07Row("debts", check.debtId).debt())
+                val debt = state.revisedDebt(activeDebt(check.debtId).debt())
                 val entries = data.debtEntries(debt.id)
                 validateDebtDate(debt, entries, LocalDate.parse(check.date))
                 if (check.principalMinor < 0 || check.reference.isBlank()) f07Invalid("Enter the creditor balance and a verification reference")
@@ -243,9 +265,14 @@ class F07Repository(private val db: WealthDatabase) {
         state.put("f07", data)
         state.getJSONArray("audit").put(JSONObject().put("requestId", command.requestId)
             .put("action", command.javaClass.simpleName)
-            .put("subjectId", if (command is F07Command.EditLoan) command.debt.id else command.requestId)
+            .put("subjectId", when (command) {
+                is F07Command.EditLoan -> command.debt.id
+                is F07Command.ArchiveDebt -> command.debtId
+                else -> command.requestId
+            })
             .put("reason", when (command) {
                 is F07Command.VerifyBalance -> command.balance.reference
+                is F07Command.ArchiveDebt -> command.reason
                 is F07Command.VoidDebtPayment -> command.reason
                 else -> ""
             }))
@@ -262,7 +289,7 @@ class F07Repository(private val db: WealthDatabase) {
     private fun row(value: Any, request: String) = (canonicalPlanning(value) as JSONObject).put("requestId", request)
 }
 
-private fun JSONObject.debtStatuses(): List<DebtStatus> = commitments().f07Rows("debts").map { row ->
+private fun JSONObject.debtStatuses(): List<DebtStatus> = commitments().f07Rows("debts").filter { it.isNull("archive") }.map { row ->
     val original = row.debt()
     val entries = commitments().debtEntries(original.id)
     debtStatus(debtSchedule(original, entries), entries)

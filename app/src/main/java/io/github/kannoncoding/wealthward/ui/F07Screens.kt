@@ -1,6 +1,38 @@
 package io.github.kannoncoding.wealthward.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.math.BigDecimal
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import io.github.kannoncoding.wealthward.data.projectFundId
@@ -46,10 +78,12 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
  else -> null
 }
 
-@Composable internal fun TermDebtCards(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit, installments: @Composable (String) -> Unit) {
- Action(localized("Crear deuda")) { open("f07debt", "") }
- GoldClasp()
- Text(localized("Lista de deudas actuales"), style = MaterialTheme.typography.titleLarge)
+@Composable internal fun TermDebtCards(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit, showListChrome: Boolean = true, installments: @Composable (String) -> Unit) {
+ if (showListChrome) {
+  Action(localized("Crear deuda")) { open("f07debt", "") }
+  GoldClasp()
+  Text(localized("Lista de deudas actuales"), style = MaterialTheme.typography.titleLarge)
+ }
  if (plan.debts.isEmpty()) Text(localized("Aún no hay deudas a plazo."))
  plan.debts.forEachIndexed { index, status ->
   if (index > 0) GoldClasp()
@@ -253,4 +287,256 @@ private fun reserveFundActions(fund: ReserveFund, ledger: F05Snapshot, open: (St
 internal fun operationLabel(operation: OperationDetail) = when (operation.type) {
  "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT" -> localized("Pago de tarjeta")
  else -> operation.merchant.ifBlank { operation.category.ifBlank { operation.type } }
+}
+
+internal val DebtReviewBackground = Color(0xFF101213)
+private val debtPanel = Color(0xFF202627)
+private val debtBorder = Color(0xFF384345)
+private val debtWhite = Color(0xFFF7F0E6)
+private val debtMuted = Color(0xFFBFCAC8)
+private val debtPaper = Color(0xFFF5EFE6)
+private val debtInk = Color(0xFF151515)
+private val debtField = Color(0xFFFFFCF7)
+private val debtFieldBorder = Color(0xFFD7CDBF)
+private val debtFieldInk = Color(0xFF596666)
+private val debtDestructive = Color(0xFFA14848)
+private val debtTeal = Color(0xFF007D79)
+
+private fun debtReviewMoney(minor: Long, currency: Currency): String {
+ val symbols = DecimalFormatSymbols.getInstance(AppLanguage.current.locale)
+ if (AppLanguage.current == AppLanguage.SPANISH) symbols.groupingSeparator = '.'
+ return "${currency.name} ${DecimalFormat("#,##0.##", symbols).format(BigDecimal.valueOf(minor, 2))}"
+}
+
+private fun debtReviewDate(date: String): String = LocalDate.parse(date)
+ .format(DateTimeFormatter.ofPattern(if (AppLanguage.current == AppLanguage.SPANISH) "dd/MM/uuuu" else "MM/dd/uuuu"))
+
+@Composable
+private fun DebtReviewText(value: String, size: Int, leading: Int, color: Color = debtWhite,
+ weight: FontWeight = FontWeight.Normal, modifier: Modifier = Modifier) {
+ Text(value, modifier = modifier, color = color, style = MaterialTheme.typography.bodyMedium.copy(
+  fontSize = size.sp, lineHeight = leading.sp, fontWeight = weight, letterSpacing = 0.sp))
+}
+
+private fun Modifier.debtSurface(fill: Color, radius: Int, stroke: Color? = null): Modifier {
+ val shape = RoundedCornerShape(radius.dp)
+ return clip(shape).background(fill).then(if (stroke == null) Modifier else Modifier.border(1.dp, stroke, shape))
+}
+
+@Composable
+private fun DebtReviewButton(label: String, modifier: Modifier = Modifier,
+ fill: Color = debtPanel, ink: Color = debtWhite, enabled: Boolean = true, action: () -> Unit) {
+ Box(modifier.heightIn(min = 48.dp).debtSurface(fill, 12)
+  .clickable(enabled = enabled, role = Role.Button, onClick = action).padding(horizontal = 8.dp, vertical = 8.dp),
+  contentAlignment = Alignment.Center) {
+  DebtReviewText(label, 13, 18, ink, FontWeight.SemiBold)
+ }
+}
+
+@Composable
+internal fun DebtArchiveScreen(
+ screen: String, subject: String, plan: F07Snapshot, ledger: F05Snapshot,
+ draft: Drafts, busy: Boolean, failure: String, back: () -> Unit, open: (String, String) -> Unit,
+ showHistory: () -> Unit, submit: (F07Command) -> Unit,
+) {
+ val status = plan.debts.find { it.debt.id == subject }
+ val archived = plan.archivedDebts.find { it.status.debt.id == subject }
+ val title = when (screen) {
+  "sectionDebt" -> localized("Deudas y Préstamos")
+  "debtArchiveHistory" -> localized("Deudas eliminadas")
+  "debtArchiveDetail" -> localized("Deuda eliminada")
+  else -> localized("Detalle de deuda")
+ }
+ val confirmation = screen == "debtArchiveConfirm"
+ Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(top = 21.dp, bottom = 20.dp)) {
+  Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+   horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+   DebtReviewButton("‹", Modifier.width(40.dp).semantics { contentDescription = localized("Volver") }, action = back)
+   DebtReviewText(title, 20, 27, weight = FontWeight.Bold)
+  }
+  if (failure.isNotBlank()) DebtReviewText(failure, 13, 18, Color(0xFFFFB4B4), modifier = Modifier.padding(20.dp))
+  Column(Modifier.fillMaxWidth().padding(horizontal = if (confirmation) 12.dp else 20.dp)) {
+   when (screen) {
+    "sectionDebt" -> {
+     Spacer(Modifier.height(26.dp))
+     DebtReviewText(localized("Deudas activas"), 17, 23, weight = FontWeight.Bold)
+     Spacer(Modifier.height(14.dp))
+     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      plan.debts.forEach { debt ->
+       DebtReviewListItem(debt.debt.name, debtReviewMoney(debt.principalMinor, debt.debt.currency)) {
+        open("debtDetail", debt.debt.id)
+       }
+      }
+     }
+     Spacer(Modifier.height(21.dp))
+     DebtReviewButton(localized("Historial de deudas eliminadas"), Modifier.fillMaxWidth()) { open("debtArchiveHistory", "") }
+     Spacer(Modifier.height(20.dp))
+     DebtReviewButton(localized("Crear deuda"), Modifier.fillMaxWidth()) { open("f07debt", "") }
+    }
+    "debtDetail" -> if (status != null) {
+     val debt = status.debt
+     Spacer(Modifier.height(35.dp))
+     Column(Modifier.fillMaxWidth().heightIn(min = 130.dp).debtSurface(debtPanel, 16, debtBorder)
+      .padding(horizontal = 16.dp, vertical = 19.dp)) {
+      DebtReviewText(debt.name, 17, 23, weight = FontWeight.SemiBold)
+      Spacer(Modifier.height(9.dp))
+      DebtReviewText(localized("Saldo pendiente"), 12, 16, debtMuted)
+      Spacer(Modifier.height(7.dp))
+      DebtReviewText(debtReviewMoney(status.principalMinor, debt.currency), 24, 32, weight = FontWeight.Bold)
+     }
+     Spacer(Modifier.height(43.dp))
+     DebtPaymentReview(status, false)
+     Spacer(Modifier.height(42.dp))
+     DebtReviewButton(localized("Eliminar deuda"), Modifier.fillMaxWidth(), debtDestructive, Color.White) {
+      open("debtArchiveConfirm", debt.id)
+     }
+     var expanded by rememberSaveable(debt.id) { mutableStateOf(false) }
+     Spacer(Modifier.height(20.dp))
+     DebtReviewButton(localized("Más opciones"), Modifier.fillMaxWidth()) { expanded = !expanded }
+     if (expanded) TermDebtCards(plan.copy(debts = listOf(status)), ledger, open, showListChrome = false) {
+      PendingPayments(plan.installments.filter { it.templateId == "term-debt:$it" }, open)
+     }
+    }
+    "debtArchiveConfirm" -> if (status != null) {
+     Spacer(Modifier.height(22.dp))
+     DebtArchiveConfirmation(status, draft, busy, back, submit)
+    }
+    "debtArchiveHistory" -> {
+     Spacer(Modifier.height(25.dp))
+     DebtReviewText(localized("Registro histórico"), 17, 23, weight = FontWeight.Bold)
+     Spacer(Modifier.height(14.dp))
+     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      plan.archivedDebts.forEach {
+       val debt = it.status.debt
+       DebtReviewListItem(debt.name, debtReviewMoney(it.principalMinor, debt.currency)) {
+        open("debtArchiveDetail", debt.id)
+       }
+      }
+     }
+    }
+    "debtArchiveDetail" -> if (archived != null) {
+     val debt = archived.status.debt
+     Spacer(Modifier.height(35.dp))
+     Column(Modifier.fillMaxWidth().heightIn(min = 226.dp).debtSurface(debtPaper, 16).padding(horizontal = 15.dp, vertical = 20.dp)) {
+      DebtReviewText(debt.name, 18, 24, debtInk, FontWeight.Bold)
+      Spacer(Modifier.height(11.dp))
+      DebtReviewText(localized("Eliminación administrativa"), 13, 18, debtTeal, FontWeight.SemiBold)
+      Spacer(Modifier.height(15.dp))
+      DebtReviewText(localized("Fecha de eliminación · {0}", debtReviewDate(archived.date)), 13, 18, debtInk)
+      Spacer(Modifier.height(12.dp))
+      DebtReviewText(localized("Saldo al eliminar · {0}", debtReviewMoney(archived.principalMinor, debt.currency)), 13, 18, debtInk)
+      if (archived.reason.isNotBlank()) {
+       Spacer(Modifier.height(12.dp))
+       DebtReviewText(localized("Motivo · {0}", archived.reason), 13, 18, debtInk)
+      }
+     }
+     Spacer(Modifier.height(31.dp))
+     DebtPaymentReview(archived.status, true)
+     Spacer(Modifier.height(33.dp))
+     DebtReviewButton(localized("Ver historial de deudas eliminadas"), Modifier.fillMaxWidth(), action = showHistory)
+    }
+   }
+  }
+ }
+}
+
+@Composable
+private fun DebtReviewListItem(title: String, subtitle: String, action: () -> Unit) {
+ Row(Modifier.fillMaxWidth().heightIn(min = 94.dp).debtSurface(debtPanel, 14, debtBorder).padding(14.dp),
+  verticalAlignment = Alignment.CenterVertically) {
+  Column(Modifier.weight(1f)) {
+   DebtReviewText(title, 15, 20, weight = FontWeight.SemiBold)
+   Spacer(Modifier.height(16.dp))
+   DebtReviewText(subtitle, 17, 23, weight = FontWeight.Bold)
+  }
+  DebtReviewButton(localized("Ver detalle"), Modifier.width(108.dp), action = action)
+ }
+}
+
+@Composable
+private fun DebtPaymentReview(status: DebtStatus, archived: Boolean) {
+ DebtReviewText(localized("Historial de pagos"), if (archived) 17 else 16, if (archived) 23 else 22,
+  weight = FontWeight.Bold)
+ Spacer(Modifier.height(if (archived) 11.dp else 7.dp))
+ Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  status.payments.asReversed().forEach { payment ->
+   val value = debtReviewMoney(payment.totalMinor, status.debt.currency)
+   val date = debtReviewDate(payment.date)
+   Column(Modifier.fillMaxWidth().heightIn(min = if (archived) 60.dp else 62.dp)
+    .debtSurface(debtPanel, 12, debtBorder).padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
+    if (archived) DebtReviewText("$date · $value", 14, 19)
+    else {
+     DebtReviewText(localized("Pago registrado · {0}", date), 13, 18)
+     Spacer(Modifier.height(2.dp))
+     DebtReviewText(value, 12, 16, debtMuted)
+    }
+   }
+  }
+ }
+}
+
+@Composable
+private fun DebtArchiveConfirmation(status: DebtStatus, draft: Drafts, busy: Boolean,
+ back: () -> Unit, submit: (F07Command) -> Unit) {
+ val pending = status.principalMinor != 0L
+ val reason = draft.get("debtArchiveReason")
+ val enabled = !busy && (!pending || reason.isNotBlank())
+ Column(Modifier.fillMaxWidth().debtSurface(debtPaper, 19).padding(start = 18.dp, end = 18.dp, top = 21.dp, bottom = if (pending) 26.dp else 28.dp)) {
+  DebtReviewText(localized("Eliminar deuda"), 23, 31, debtInk, FontWeight.Bold)
+  Spacer(Modifier.height(14.dp))
+  Box(Modifier.heightIn(min = 25.dp).widthIn(min = if (pending) 112.dp else 87.dp)
+   .debtSurface(if (pending) Color(0xFFF9E4E3) else Color(0xFFDDF1EC), 13).padding(horizontal = 10.dp, vertical = 5.dp),
+   contentAlignment = Alignment.CenterStart) {
+   DebtReviewText(localized(if (pending) "Saldo pendiente" else "Saldo cero"), 11, 15,
+    if (pending) Color(0xFF9B4043) else debtTeal, FontWeight.SemiBold)
+  }
+  Spacer(Modifier.height(16.dp))
+  Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).debtSurface(debtField, 11, debtFieldBorder).padding(horizontal = 13.dp),
+   horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+   DebtReviewText(status.debt.name, 13, 18, debtFieldInk, modifier = Modifier.weight(1f))
+   DebtReviewText(debtReviewMoney(status.principalMinor, status.debt.currency), 14, 19, debtInk,
+    FontWeight.Bold, Modifier.widthIn(min = 118.dp))
+  }
+  if (pending) {
+   Spacer(Modifier.height(12.dp))
+   val label = localized("Motivo de este ajuste · obligatorio")
+   DebtReviewText(label, 13, 18, debtInk, FontWeight.SemiBold)
+   Spacer(Modifier.height(7.dp))
+   val focus = remember { FocusRequester() }
+   val keyboard = LocalSoftwareKeyboardController.current
+   BasicTextField(value = reason, onValueChange = { draft.set("debtArchiveReason", it) }, enabled = !busy,
+    cursorBrush = SolidColor(debtTeal),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 67.dp).debtSurface(debtField, 10, debtFieldBorder)
+     .focusRequester(focus).semantics { contentDescription = label }.padding(horizontal = 14.dp, vertical = 15.dp),
+    textStyle = MaterialTheme.typography.bodyMedium.copy(color = debtInk, fontSize = 13.sp, lineHeight = 18.sp),
+    decorationBox = { inner ->
+     Box {
+      if (reason.isEmpty()) DebtReviewText(localized("Ej. Registro duplicado, condonación o corrección administrativa."), 13, 18, debtFieldInk)
+      inner()
+     }
+    })
+   Spacer(Modifier.height(10.dp))
+   DebtReviewButton(localized(if (reason.isEmpty()) "Escribir motivo" else "Borrar motivo"),
+    Modifier.fillMaxWidth(), Color(0xFFE6DED1), debtInk, enabled = !busy) {
+    if (reason.isEmpty()) {
+     focus.requestFocus()
+     keyboard?.show()
+    } else draft.set("debtArchiveReason", "")
+   }
+   Spacer(Modifier.height(14.dp))
+  } else Spacer(Modifier.height(19.dp))
+  DebtReviewText(localized(if (pending) "La deuda se retira de las obligaciones activas. Se conservan los pagos y el historial."
+   else "Se conservan los pagos y el historial."), 13, 18, debtInk)
+  Spacer(Modifier.height(if (pending) 7.dp else 6.dp))
+  DebtReviewText(localized("El saldo de tus cuentas permanece igual."), 12, 16, debtFieldInk)
+  Spacer(Modifier.height(28.dp))
+  Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+   DebtReviewButton(localized("Cancelar"), Modifier.weight(1f), Color(0xFFE6DED1), debtInk, !busy, back)
+   DebtReviewButton(localized("Eliminar deuda"), Modifier.weight(1f),
+    if (enabled) debtDestructive else Color(0xFFE9DED9), if (enabled) Color.White else Color(0xFF765B59), enabled) {
+    submit(F07Command.ArchiveDebt(draft.request(), status.debt.id, today(), status.principalMinor,
+     if (pending) reason.trim() else ""))
+   }
+  }
+ }
 }

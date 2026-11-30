@@ -176,6 +176,31 @@ internal fun validateCommitmentRestore(
             }
         }
     }
+    val archivedRequests = openings.mapNotNull { it.optJSONObject("archive")?.getString("requestId") }
+    val archiveAuditIds = state.f07Rows("audit")
+        .filter { it.getString("action") == F07Command.ArchiveDebt::class.java.simpleName }
+        .map { it.getString("requestId") }
+    if (archivedRequests.toSet() != archiveAuditIds.toSet() || archivedRequests.size != archiveAuditIds.size) invalid()
+    openings.forEach { opening ->
+        if (opening.isNull("archive")) return@forEach
+        val raw = opening.getJSONObject("archive")
+        val command = F07Command.ArchiveDebt(raw.getString("requestId"), raw.getString("debtId"),
+            raw.getString("date"), raw.f07Long("expectedPrincipalMinor"), raw.getString("reason"))
+        checkRequest(command)
+        val debt = state.revisedDebt(opening.debt())
+        val entries = data.debtEntries(debt.id)
+        val principal = entries.lastOrNull { !it.voided }?.resultingPrincipal ?: debt.openingMinor
+        val archiveOrder = order(raw)
+        val audit = audits.getValue(command.requestId).single()
+        if (command.debtId != debt.id || principal != command.expectedPrincipalMinor ||
+            (principal != 0L && command.reason.isBlank()) ||
+            LocalDate.parse(command.date) < LocalDate.parse(debt.openingDate) ||
+            archiveOrder <= order(opening) ||
+            state.debtRevisions(debt.id).any { order(it) >= archiveOrder } ||
+            entries.any { order(it.raw) >= archiveOrder ||
+                (it.voided && (auditOrder[it.raw.getString("voidRequestId")] ?: invalid()) >= archiveOrder) } ||
+            audit.getString("subjectId") != debt.id || audit.getString("reason") != command.reason) invalid()
+    }
     if (transactions.any { it.type in setOf("DEBT_PAYMENT", "DEBT_ADJUSTMENT") && it.id !in usedOperations } ||
         postings.any { it.accountId in debtAccounts && it.transactionId !in usedOperations }) invalid()
 

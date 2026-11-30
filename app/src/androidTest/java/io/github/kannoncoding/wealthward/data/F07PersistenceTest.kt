@@ -34,6 +34,69 @@ class F07PersistenceTest {
         } catch (_: DomainFailure) { }
     }
 
+    @Test fun administrativeDebtRemovalKeepsBankPostingsAndAuditAcrossRestore() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("cash", 100_000)
+            val store = finance.commitments
+            val today = java.time.LocalDate.now(BusinessTime.zone)
+            val beginning = today.minusMonths(1).withDayOfMonth(1)
+            val month = today.toString().take(7)
+            val loan = Debt("loan", "Loan", "Fixed", Currency.CRC, DebtKind.PERSONAL_LOAN,
+                30_000, beginning.toString(), beginning.plusDays(15).toString(), 10_000, 3)
+            store.execute(F07Command.CreateDebt("open", loan))
+            val payment = DebtPayment("payment", loan.id, "cash", beginning.plusDays(15).toString(),
+                beginning.toString().take(7), 10_000, 0, 0)
+            store.execute(F07Command.PayDebt("pay", payment))
+            finance.planning.execute(F06Command.SavePlan("debt-budget", PeriodPlan(month, 1,
+                listOf(PlanRow("budgeted-loan", loan.name, loan.group, PlanNature.DEBT, 10_000, Currency.CRC)))))
+            val before = finance.workspace.snapshot()
+            val oldCut = F08Repository(db).snapshot(month, today.minusDays(1), Currency.CRC)
+            val removal = F07Command.ArchiveDebt("remove", loan.id, today.toString(), 20_000, "Duplicate")
+            rejects { store.execute(removal.copy(reason = "  ")) }
+            rejects { store.execute(removal.copy(expectedPrincipalMinor = 30_000)) }
+            store.execute(removal)
+            store.execute(removal)
+            rejects { store.execute(removal.copy(requestId = "remove-again")) }
+            rejects { store.execute(F07Command.VerifyBalance("verify-removed",
+                CreditorBalance("verify-removed", loan.id, today.toString(), 0, "Invalid for removed loan"))) }
+            val archive = store.snapshot(month)
+            assertTrue(archive.debts.isEmpty())
+            assertTrue(archive.installments.isEmpty())
+            assertEquals(listOf(payment), archive.archivedDebts.single().status.payments)
+            assertEquals(20_000L, archive.archivedDebts.single().principalMinor)
+            assertEquals("Duplicate", archive.archivedDebts.single().reason)
+            val ledger = finance.workspace.snapshot()
+            assertEquals(before.accounts, ledger.accounts)
+            assertEquals(before.operations, ledger.operations)
+            assertEquals(oldCut.lines, F08Repository(db).snapshot(month, today.minusDays(1), Currency.CRC).lines)
+            assertFalse(F08Repository(db).snapshot(month, today, Currency.CRC).lines.any { it.component == ProjectionComponent.OBLIGATION })
+            finance.restoreFixture(finance.exportFixture())
+            assertEquals(archive.archivedDebts, store.snapshot(month).archivedDebts)
+        }
+    }
+
+    @Test fun removingPaidDebtNeedsNoReasonOrLedgerAdjustment() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("cash", 100_000)
+            val today = java.time.LocalDate.now(BusinessTime.zone)
+            val month = today.toString().take(7)
+            val loan = Debt("paid", "Paid loan", "Fixed", Currency.CRC, DebtKind.PERSONAL_LOAN,
+                10_000, today.toString(), today.toString(), 10_000, 1)
+            finance.commitments.execute(F07Command.CreateDebt("open-paid", loan))
+            val payment = DebtPayment("paid-in-full", loan.id, "cash", today.toString(), month, 10_000, 0, 0)
+            finance.commitments.execute(F07Command.PayDebt("pay-full", payment))
+            val before = finance.workspace.snapshot()
+            finance.commitments.execute(F07Command.ArchiveDebt("remove-paid", loan.id, today.toString(), 0, ""))
+            val debt = finance.commitments.snapshot(month).archivedDebts.single()
+            assertEquals(listOf(payment), debt.status.payments)
+            assertEquals("", debt.reason)
+            assertEquals(before.accounts, finance.workspace.snapshot().accounts)
+            assertEquals(before.operations, finance.workspace.snapshot().operations)
+        }
+    }
+
     @Test fun installmentShortfallsUpdateForecastWithoutPostingTheDifferenceAgain() = runBlocking {
         for (decision in InstallmentShortfall.entries) {
             inDatabase { db ->

@@ -146,3 +146,4 @@
 
 !/app/src/main/res/drawable/ic_account_month_receipt.xml
 !/app/src/main/res/drawable/ic_account_month_arrows.xml
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/NextPeriodScreen.kt

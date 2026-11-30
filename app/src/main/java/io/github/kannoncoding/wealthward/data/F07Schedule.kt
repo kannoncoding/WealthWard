@@ -172,11 +172,16 @@ internal fun JSONObject.debtSchedule(original: Debt, entries: List<DebtEntry>): 
     return DebtSchedule(current, booked)
 }
 
-internal fun commitmentInstallments(state: JSONObject, month: String): List<PlannedOccurrence> {
+internal fun commitmentInstallments(
+    state: JSONObject, month: String, asOf: LocalDate = LocalDate.now(BusinessTime.zone),
+    includeArchived: Boolean = false,
+): List<PlannedOccurrence> {
     val data = state.commitments()
     val until = YearMonth.parse(month)
     val today = LocalDate.now(BusinessTime.zone)
-    return data.f07Rows("debts").flatMap { row ->
+    return data.f07Rows("debts").filter { row ->
+        includeArchived || (row.optJSONObject("archive")?.let { LocalDate.parse(it.getString("date")) > asOf } ?: true)
+    }.flatMap { row ->
         val original = row.debt()
         val entries = data.debtEntries(original.id)
         debtInstallments(state.debtSchedule(original, entries), entries.filterNot { it.voided }, until, today)

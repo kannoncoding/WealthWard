@@ -99,6 +99,7 @@ data class ProjectStatus(val project: Project, val fundedMinor: Long, val items:
 data class CreditStatement(val id: String, val accountId: String, val cutoffDate: String, val dueDate: String, val statementMinor: Long, val purchaseIds: List<String> = emptyList(), val paymentIds: List<String> = emptyList())
 data class CreditEvidence(val id: String, val accountId: String, val operationId: String, val kind: CreditEvidenceKind, val reference: String)
 data class CreditStatementStatus(val statement: CreditStatement, val openingMinor: Long, val pendingMinor: Long, val pendingHoldIds: List<String>)
+data class ArchivedDebt(val status: DebtStatus, val date: String, val principalMinor: Long, val reason: String)
 data class F07Snapshot(
     val debts: List<DebtStatus> = emptyList(),
     val savings: List<SavingStatus> = emptyList(),
@@ -106,11 +107,19 @@ data class F07Snapshot(
     val statements: List<CreditStatementStatus> = emptyList(),
     val evidence: List<CreditEvidence> = emptyList(),
     val installments: List<PlannedOccurrence> = emptyList(),
+    val archivedDebts: List<ArchivedDebt> = emptyList(),
 )
 
 sealed interface F07Command {
     val requestId: String
     data class CreateDebt(override val requestId: String, val debt: Debt) : F07Command
+    data class ArchiveDebt(
+        override val requestId: String,
+        val debtId: String,
+        val date: String,
+        val expectedPrincipalMinor: Long,
+        val reason: String,
+    ) : F07Command
     data class EditLoan(override val requestId: String, val debt: Debt) : F07Command
     data class UpdateDebtMaturity(override val requestId: String, val debtId: String, val maturityDate: String) : F07Command
     data class PayDebt(override val requestId: String, val payment: DebtPayment) : F07Command

@@ -42,6 +42,7 @@ sealed interface F06Command {
  data class SaveTemplate(override val requestId:String,val template:RecurringTemplate):F06Command
  data class SaveSalary(override val requestId:String,val salary:SalaryVersion):F06Command
  data class SaveExtraIncome(override val requestId:String,val income:ExtraIncomeVersion):F06Command
+ data class PrepareNextPeriod(override val requestId:String,val month:String):F06Command
  data class OpenPeriod(override val requestId:String,val month:String):F06Command
  data class CopyPeriod(override val requestId:String,val sourceMonth:String,val targetMonth:String):F06Command
  data class ConfirmAmount(override val requestId:String,val occurrenceId:String,val minor:Long):F06Command

@@ -119,7 +119,13 @@ class F08Repository(private val db: WealthDatabase) {
                 LocalDate.parse(row.getString("dueDate")), scheduled, (expected - ownShareOfPayment(covered, expected, paymentTotal(row, occurrenceTemplate(planState, row), useEstimate))).coerceAtLeast(0),
                 row.f07Text("suggestedAccountId"), row.f07Text("purposeId"), linked.map { it.id }, row.getString("financingMonth"))
         }
-        commitmentInstallments(atCut, month).forEach { entry ->
+        val archivedDebtIds = cutCommitments.f07Rows("debts").filter { debt ->
+            debt.optJSONObject("archive")?.let { LocalDate.parse(it.getString("date")) <= cutoff } == true
+        }.map { debtAccount(it.getString("id")) }.toSet()
+        val debtSchedule = commitmentInstallments(atCut, month, cutoff, includeArchived = true)
+        val archivedBudgetCoverage = debtSchedule.filter { it.financingMonth == month && it.templateId in archivedDebtIds }
+            .groupBy { Triple(it.group, it.nature, it.currency) }
+        debtSchedule.filterNot { it.templateId in archivedDebtIds }.forEach { entry ->
             groups += BudgetOccurrence(entry.id, entry.name, entry.group, entry.nature, entry.currency, LocalDate.parse(entry.dueDate),
                 entry.expectedMinor, entry.pendingMinor, entry.suggestedAccountId, entry.purposeId, entry.paymentIds, entry.financingMonth)
         }
@@ -340,7 +346,9 @@ class F08Repository(private val db: WealthDatabase) {
         plan?.rows.orEmpty().filter { it.nature in dueKinds && it.suggestedAccountId !in hiddenCards &&
             (it.nature != PlanNature.INCOME || it.suggestedAccountId !in hiddenIds) }.groupBy { Triple(it.group, it.nature, it.currency) }.forEach { (key, rows) ->
             val scheduled = scheduledPeriod.filter { Triple(it.group, it.nature, it.currency) == key }.sumMinor { it.expected }
-            val undated = (rows.sumMinor { it.minor } - scheduled).coerceAtLeast(0)
+            // The estimate for an archived installment must not reappear as an undated obligation.
+            val archived = archivedBudgetCoverage[key].orEmpty().sumMinor { it.expectedMinor }
+            val undated = (rows.sumMinor { it.minor } - scheduled - archived).coerceAtLeast(0)
             if (undated > 0) {
                 val component = if (key.second == PlanNature.INCOME) ProjectionComponent.INCOME else ProjectionComponent.OBLIGATION
                 val title = "${key.first} (sin calendario confirmado)"

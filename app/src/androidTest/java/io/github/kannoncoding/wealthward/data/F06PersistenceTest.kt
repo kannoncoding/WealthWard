@@ -17,6 +17,69 @@ class F06PersistenceTest {
  private suspend fun F05Repository.cash(amount:Long=50000000,id:String="cash",currency:Currency=Currency.CRC,kind:String="CASH") { execute(F05Command.CreateAccount("create:$id",id,id,"Account $id",currency,kind,amount,"2026-01-01")) }
  private fun bill(id:String="bill",minor:Long=2500000,month:String="2027-01",frequency:Recurrence=Recurrence.MONTHLY)=RecurringTemplate(id,1,"Service $id","Essentials",PlanNature.FIXED,minor,Currency.CRC,month,frequency,31,suggestedAccountId="cash")
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Expected invalid command") } catch (_:DomainFailure) {} }
+ @Test fun preparedDebtUsesNextInstallmentAndKeepsRealPostingDate(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   val today = java.time.LocalDate.now(BusinessTime.zone)
+   val next = java.time.YearMonth.from(today).plusMonths(1)
+   val debt = Debt("early-loan", "Loan", "Debt", Currency.CRC, DebtKind.PERSONAL_LOAN,
+    60_000L, today.toString(), next.atDay(1).toString(), 30_000L, 2, suggestedAccountId = "cash")
+   repo.commitments.execute(F07Command.CreateDebt("loan", debt))
+   repo.planning.execute(F06Command.PrepareNextPeriod("debt-prep", next.toString()))
+   val installment = repo.planning.previewNextPeriod().installments.single()
+   assertEquals(next.toString(), installment.nominalMonth)
+   val payment = DebtPayment("early-installment", debt.id, "cash", today.toString(),
+    installment.nominalMonth, 30_000L, 0L, 0L, scheduledExpectedMinor = installment.paymentPendingMinor)
+   repo.commitments.execute(F07Command.PayDebt("early-installment", payment))
+   assertEquals(today.toString(), repo.workspace.snapshot().operations.single().date)
+   assertEquals(0L, repo.planning.previewNextPeriod().installments.single().paymentPendingMinor)
+   assertEquals(next.toString(), repo.commitments.snapshot(next.toString()).debts.single().payments.single().installmentMonth)
+  } finally { db.close() }
+ }
+
+ @Test fun preparedMonthIsIdempotentAndEarlyPaymentUsesRealDate(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   val today = java.time.LocalDate.now(BusinessTime.zone)
+   val current = java.time.YearMonth.from(today).toString()
+   val next = java.time.YearMonth.from(today).plusMonths(1).toString()
+   repo.planning.execute(F06Command.SaveTemplate("monthly-template", bill(minor = 25_000, month = current).copy(day = 1)))
+   repo.planning.execute(F06Command.OpenPeriod("current-open", current))
+   val original = repo.exportFixture()
+   val preview = repo.planning.previewNextPeriod()
+   assertFalse(preview.prepared)
+   assertEquals(next, preview.month)
+   assertEquals(original, repo.exportFixture())
+   val expected = preview.bills.single()
+   fails { repo.planning.payPreparedBill("blocked", expected.id, "cash", 25_000L, today) }
+   val request = F06Command.PrepareNextPeriod("prepare-next", next)
+   repo.planning.execute(request)
+   repo.planning.execute(request)
+   repo.planning.execute(request.copy(requestId = "prepare-next-again"))
+   val prepared = repo.planning.previewNextPeriod()
+   assertTrue(prepared.prepared)
+   assertEquals(listOf(expected.id), prepared.bills.map { it.id })
+   assertTrue(repo.workspace.snapshot().operations.isEmpty())
+   val firstMonth = repo.planning.snapshot(current).occurrences.single { it.nominalMonth == current }
+   repo.planning.payPreparedBill("prepay", expected.id, "cash", 25_000L, today)
+   repo.planning.payPreparedBill("prepay", expected.id, "cash", 25_000L, today)
+   fails { repo.planning.payPreparedBill("prepay-twice", expected.id, "cash", 25_000L, today) }
+   val actual = repo.workspace.snapshot().operations.single()
+   assertEquals(today.toString(), actual.date)
+   val payment = repo.planning.previewNextPeriod().bills.single()
+   assertEquals(0L, payment.paymentPendingMinor)
+   assertEquals(listOf(actual.id), payment.paymentIds)
+   assertEquals(firstMonth, repo.planning.snapshot(current).occurrences.single { it.nominalMonth == current })
+   repo.restoreFixture(repo.exportFixture())
+   assertTrue(repo.planning.previewNextPeriod().prepared)
+   assertEquals(0L, repo.planning.previewNextPeriod().bills.single().paymentPendingMinor)
+  } finally { db.close() }
+ }
+
  @Test fun definitiveLowerBillDoesNotBecomeAnUndatedProjectionGap(): Unit = runBlocking {
   val db = database()
   try {

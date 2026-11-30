@@ -9,7 +9,20 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +31,8 @@ import io.github.kannoncoding.wealthward.domain.*
 import io.github.kannoncoding.wealthward.notifications.*
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.math.BigDecimal
 
 internal fun natureName(value: PlanNature) = when(value) {
@@ -88,6 +103,7 @@ private val financeSections get() = linkedMapOf(
 )
 
 private val configSections get() = linkedMapOf(
+ "nextPeriod" to localized("Adelantar mes financiero"),
  "f06reminders" to localized("Recordatorios - Preferencias y Permisos"),
  "sectionBackup" to localized("Respaldo y exportar"),
  "sectionAppearance" to localized("Configuración"),
@@ -126,7 +142,10 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
  if (day == null) this else with(java.time.temporal.TemporalAdjusters.nextOrSame(day))
 
 @Composable internal fun ConfigurationMenu(open: (String,String) -> Unit) {
- configSections.forEach { (id,label) -> Action(label, menu = true) { open(id, "") } }
+ configSections.forEach { (id,label) ->
+  if(id=="nextPeriod") NextPeriodEntry { open(id,"") }
+  else Action(label, menu = true) { open(id, "") }
+ }
 }
 
 @Composable internal fun ConfigurationSection(
@@ -152,7 +171,8 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
     if (settings) {
      plan.salaries.sortedByDescending { it.effectiveMonth }.forEach {
       InfoCard(localized("Salario neto · {0}", it.effectiveMonth),
-       "${money(it.netMinor,it.currency)} · ${it.frequency.incomeLabel()}", 0)
+       "${money(it.netMinor,it.currency)} · ${it.frequency.incomeLabel()}" +
+        it.reason.takeIf(String::isNotBlank)?.let { reason -> "\n${localized("Motivo de este ajuste")} · $reason" }.orEmpty(), 0)
      }
      plan.extraIncomes.groupBy { it.id }.values.forEach { versions ->
       val income = versions.maxBy { it.version }
@@ -216,7 +236,7 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
  Text(title, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
 }
 
-@Composable private fun PendingPayments(
+@Composable internal fun PendingPayments(
  occurrences: List<PlannedOccurrence>,
  open: (String, String) -> Unit,
  centeredTitle: Boolean = false,
@@ -279,13 +299,13 @@ private fun occurrenceActions(
    if (frequency.intervalDays != null) f.calendar("anchor",localized("Fecha de referencia"),anchor)
    val weekday = if (frequency == IncomeFrequency.WEEKLY) f.payWeekday(anchor) else null
    if (schedule=="DAY") f.text("day",localized("Día nominal de recepción (1–31)"),(latest?.scheduleDay ?: 1).toString(),true)
-   f.text("reason",localized("Motivo de la versión"))
+   val reasonDefault = f.adjustmentReason(latest != null)
    command = {
     F06Command.SaveSalary(draft.request(),SalaryVersion(
      draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },
      YearMonth.parse(f.required("effective",localized("mes"),month)).toString(),
      f.amount(label=localized("salario neto")),Currency.valueOf(currency),account.ifBlank { null },
-     f.required("reason",localized("motivo")),if(schedule=="DAY") f.required("day",localized("día"),"1").toInt() else null,
+     f.required("reason",localized("motivo"),reasonDefault),if(schedule=="DAY") f.required("day",localized("día"),"1").toInt() else null,
      frequency,if (frequency.intervalDays != null) LocalDate.parse(f.date("anchor",anchor)).onWeekday(weekday).toString() else null,
     ))
    }
@@ -346,14 +366,14 @@ private fun occurrenceActions(
    if(household) { f.text("total",localized("Total del hogar"),old?.householdTotalMinor?.let(::decimal).orEmpty(),true); share=f.choice("share",localized("Cómo calcular mi parte"),listOf("FIXED" to localized("Monto/Importe fijo propio"),"PERCENT" to localized("Porcentaje propio")),if(old?.ownPercent!=null) "PERCENT" else "FIXED"); if(share=="PERCENT") f.text("percent",localized("Mi porcentaje (0–100)"),old?.ownPercent ?: "50",true) else f.text("own",localized("Mi Monto/Importe fijo"),old?.ownFixedMinor?.let(::decimal).orEmpty(),true); Text(localized("Tu parte se usa en el presupuesto. Registrá el pago por el total del hogar.")) }
    val paused=f.check("paused",localized("Pausar desde la vigencia elegida"),old?.paused ?: false)
    val cancelled=f.check("cancelled",localized("Cancelar desde la vigencia elegida"),old?.cancelled ?: false)
-   f.text("reason",localized("Motivo de esta revisión"))
+   val reasonDefault = f.adjustmentReason(old != null)
    command={
-    f.required("reason",localized("motivo"))
+    val reason = f.required("reason",localized("motivo"),reasonDefault)
     val total=if(household) f.amount("total",localized("total hogar")) else null
     val percent=if(household && share=="PERCENT") f.required("percent",localized("porcentaje")) else null
     val fixed=if(household && share=="FIXED") f.amount("own",localized("parte propia"),allowZero=true) else null
     val own=if(total!=null) PlanningMath.ownShare(total,percent,fixed) else f.amount()
-    F06Command.SaveTemplate(draft.request(),RecurringTemplate(old?.id ?: draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },(old?.version ?: 0)+1,f.required("name",localized("nombre")),f.required("group",localized("grupo"),"Hogar"),PlanNature.valueOf(nature),own,Currency.valueOf(currency),YearMonth.parse(f.required("effective",localized("vigencia"),month)).toString(),Recurrence.valueOf(recurrence),f.required("day",localized("día"),"1").toInt(),f.value("second","15").toInt(),f.value("interval","1").toInt(),account.ifBlank { null },purpose.ifBlank { null },paused,cancelled,total,percent,fixed,if(recurrence=="ANNUAL") f.amount("contribution",localized("aporte mensual"),allowZero=true) else 0,f.required("reason",localized("motivo")),category=f.value("category",categoryDefault).trim().ifBlank { null }))
+    F06Command.SaveTemplate(draft.request(),RecurringTemplate(old?.id ?: draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },(old?.version ?: 0)+1,f.required("name",localized("nombre")),f.required("group",localized("grupo"),"Hogar"),PlanNature.valueOf(nature),own,Currency.valueOf(currency),YearMonth.parse(f.required("effective",localized("vigencia"),month)).toString(),Recurrence.valueOf(recurrence),f.required("day",localized("día"),"1").toInt(),f.value("second","15").toInt(),f.value("interval","1").toInt(),account.ifBlank { null },purpose.ifBlank { null },paused,cancelled,total,percent,fixed,if(recurrence=="ANNUAL") f.amount("contribution",localized("aporte mensual"),allowZero=true) else 0,reason,category=f.value("category",categoryDefault).trim().ifBlank { null }))
    }
   }
   "f06pay", "f06confirm", "f06fund", "f06link" -> {
@@ -434,15 +454,71 @@ private fun occurrenceActions(
   }
   "f06reminders" -> ReminderEditor(f,snapshot,onSubmit,onError)
  }
- command?.let { build -> Action(localized("Guardar"),!busy) { try { onSubmit(build()) } catch(e:Exception) { onError(userError(e)) } } }
+ command?.let { build ->
+  val save = { try { onSubmit(build()) } catch(e:Exception) { onError(userError(e)) } }
+  if (action == "f06salary" || action == "f06template") AdjustmentSaveButton(localized("Guardar"), busy, save)
+  else Action(localized("Guardar"), !busy, onClick = save)
+ }
  Action(localized("Cancelar"),!busy, onClick = onCancel)
+}
+
+@Composable
+private fun Fields.adjustmentReason(revising: Boolean): String {
+ val scope = draft.scope
+ val date = remember(scope) { LocalDate.now() }
+ val default = if (revising) {
+  val formatted = date.format(DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT))
+  localized("ajuste {0}", formatted)
+ } else localized("configuración inicial")
+ val label = localized("Motivo de este ajuste")
+ val ink = Color(0xFF151515)
+ val teal = Color(0xFF007D79)
+ val shape = RoundedCornerShape(12.dp)
+ Column(
+  Modifier.fillMaxWidth().background(Color(0xFFF5EFE6), RoundedCornerShape(16.dp))
+   .padding(start = 15.dp, end = 15.dp, top = 23.dp, bottom = 22.dp),
+ ) {
+  Text(label, color = ink, style = MaterialTheme.typography.bodyMedium.copy(
+   fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+  ))
+  Spacer(Modifier.height(23.dp))
+  BasicTextField(
+   value("reason", default), { draft.set("reason", it) },
+   modifier = Modifier.fillMaxWidth().heightIn(min = 94.dp).background(Color(0xFFFFFCF7), shape)
+    .border(1.dp, Color(0xFFD7CDBF), shape).semantics { contentDescription = label }
+    .padding(horizontal = 14.dp, vertical = 21.dp),
+   enabled = !busy,
+   textStyle = MaterialTheme.typography.bodyMedium.copy(
+    color = teal, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+   ),
+   cursorBrush = SolidColor(teal),
+  )
+  Spacer(Modifier.height(25.dp))
+  Text(localized("Editable por el usuario"), color = Color(0xFF596666),
+   style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
+ }
+ return default
+}
+
+@Composable
+private fun AdjustmentSaveButton(label: String, busy: Boolean, onSave: () -> Unit) {
+ Box(
+  Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+   .background(Color(0xFF13B9B7).copy(alpha = if (busy) .5f else 1f))
+   .clickable(enabled = !busy, role = Role.Button, onClick = onSave).padding(horizontal = 12.dp, vertical = 6.dp),
+  contentAlignment = Alignment.Center,
+ ) {
+  Text(label, color = Color(0xFF151515), style = MaterialTheme.typography.bodyMedium.copy(
+   fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+  ))
+ }
 }
 
 @Composable private fun BudgetEditor(f:Fields,month:String,snapshot:F06Snapshot,ledger:F05Snapshot,draft:Drafts,onSubmit:(F06Command)->Unit,onError:(String)->Unit) {
  val old=snapshot.plans.filter { it.month==month }.maxByOrNull { it.version }
  Text(localized("Versión inicial conservada; guardar crea una revisión para {0}. Las necesidades y el gasto libre tienen sobres separados por categoría y moneda.", month))
  f.calendar("effective",localized("Fecha efectiva de la versión"),old?.effectiveDate ?: "$month-01")
- f.text("reason",localized("Motivo de la versión"))
+ val reasonDefault = f.adjustmentReason(old != null)
  val count=f.value("count",(old?.rows?.size ?: 1).coerceAtLeast(1).toString()).toIntOrNull() ?: 1
  val rows=mutableListOf<()->PlanRow>()
  repeat(count) { index ->
@@ -458,7 +534,7 @@ private fun occurrenceActions(
  }
  Action(localized("Añadir categoría")) { draft.set("count",(count+1).toString()) }
  if(count>1) Action(localized("Quitar última categoría")) { draft.set("count",(count-1).toString()) }
- Action(localized("Guardar presupuesto"),!f.busy) { try { onSubmit(F06Command.SavePlan(draft.request(),PeriodPlan(month,(old?.version ?: 0)+1,rows.map { it() },old?.targetMinor ?: 0,old?.targetCurrency ?: Currency.CRC,f.required("reason",localized("motivo")),f.date("effective","$month-01")))) } catch(e:Exception) { onError(userError(e)) } }
+ AdjustmentSaveButton(localized("Guardar presupuesto"),f.busy) { try { onSubmit(F06Command.SavePlan(draft.request(),PeriodPlan(month,(old?.version ?: 0)+1,rows.map { it() },old?.targetMinor ?: 0,old?.targetCurrency ?: Currency.CRC,f.required("reason",localized("motivo"),reasonDefault),f.date("effective","$month-01")))) } catch(e:Exception) { onError(userError(e)) } }
 }
 
 @Composable private fun ReminderEditor(f:Fields,snapshot:F06Snapshot,onSubmit:(F06Command)->Unit,onError:(String)->Unit) {

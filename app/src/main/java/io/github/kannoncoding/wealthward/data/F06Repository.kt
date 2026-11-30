@@ -138,6 +138,49 @@ class F06Repository(private val db:WealthDatabase) {
  private val currencyCache=mutableMapOf<String,String>()
  private suspend fun load():JSONObject { currencyCache.clear(); dao.accounts().forEach { currencyCache[it.id]=it.currency }; return JSONObject(dao.workspaceState()?.payload ?: F05Repository.EMPTY_STATE) }
  private fun planning(state:JSONObject):JSONObject { if(!state.has("f06")) state.put("f06",empty()); return state.getJSONObject("f06") }
+ internal suspend fun previewNextPeriod(): NextPeriodPreview = db.withTransaction {
+  val target = YearMonth.now(BusinessTime.zone).plusMonths(1).toString()
+  val state = load()
+  val p = planning(state)
+  val prepared = p.optJSONArray("preparedMonths")?.strings()?.contains(target) == true
+  generate(p,target)
+  val financial = ledger.snapshot()
+  val operations = financial.operations
+  val bills = p.rows("occurrences").filter {
+   !it.optBoolean("suppressed") && it.getString("nominalMonth")==target &&
+    it.getString("nature") in setOf(PlanNature.FIXED.name, PlanNature.SUBSCRIPTION.name)
+  }.map { occurrence(p,it,operations) }.sortedBy { it.dueDate }
+  val installments = commitmentInstallments(state,target).filter { it.nominalMonth==target }
+  val period = p.rows("plans").map(::plan).filter { it.month==target }.maxByOrNull { it.version }
+  val savingRows = period?.rows.orEmpty().filter { it.nature==PlanNature.SAVING }
+  val goals = state.commitments().f07Rows("goals").map { it.savingGoal() }
+  val funds = financial.funds.associateBy { it.id }
+  val hidden = financial.accounts.filter { it.hiddenFromSummary }.map { it.id }.toSet()
+  fun matchesGoal(row:PlanRow, goal:SavingGoal):Boolean =
+   row.id==goal.id || row.currency==goal.currency && row.name in setOf(goal.name,state.editedGoal(goal).name)
+  val amounts = goals.mapNotNull { original ->
+   val goal = state.editedGoal(original)
+   val fund = funds[savingPurpose(goal.id)]
+   if(fund?.archived==true || fund?.preferredAccountId in hidden) null else {
+    val overrides = savingRows.filter { matchesGoal(it,original) }
+    goal.currency to if(overrides.isEmpty()) goal.monthlyMinor else checkedSum(overrides.map { it.minor })
+   }
+  } + savingRows.filter { row -> goals.none { matchesGoal(row,it) } }.map { it.currency to it.minor }
+  val savings = amounts.groupBy({ it.first },{ it.second }).mapValues { (_, rows) -> checkedSum(rows) }
+  NextPeriodPreview(target,prepared,bills,installments,savings)
+ }
+ internal suspend fun payPreparedBill(requestId:String, id:String, accountId:String, amount:Long, recordedDate:LocalDate) =
+  db.withTransaction {
+   val today = LocalDate.now(BusinessTime.zone)
+   val target = YearMonth.from(today).plusMonths(1).toString()
+   if(recordedDate != today) fail("The payment date changed. Open the payment again.")
+   val p = planning(load())
+   if(p.optJSONArray("preparedMonths")?.strings()?.contains(target) != true) fail("Prepare the next month first")
+   val row = findOccurrence(p,id)
+   if(row.getString("nominalMonth") != target || row.getString("nature") !in
+    setOf(PlanNature.FIXED.name, PlanNature.SUBSCRIPTION.name)) fail("Choose a bill for the prepared month")
+   execute(F06Command.Pay(requestId,id,accountId,amount,recordedDate.toString(),amount))
+  }
  suspend fun confirmSalary(occurrenceId: String, accountId: String, shownMinor: Long, receivedMinor: Long = shownMinor) = db.withTransaction {
   val p = planning(load())
   val salary = occurrence(p, findOccurrence(p, occurrenceId), ledger.snapshot().operations)
@@ -175,6 +218,16 @@ class F06Repository(private val db:WealthDatabase) {
     revisions.put(json(income))
     val months = p.rows("opened").map { it.getString("month") } + income.effectiveDate.take(7)
     months.distinct().forEach { generate(p,it) }
+   }
+   is F06Command.PrepareNextPeriod -> {
+    val target = YearMonth.now(BusinessTime.zone).plusMonths(1).toString()
+    if(c.month != target) fail("Choose the next financial month")
+    val prepared = p.optJSONArray("preparedMonths") ?: JSONArray().also { p.put("preparedMonths",it) }
+    if(target !in prepared.strings()) {
+     generate(p,target)
+     if(p.rows("opened").none { it.getString("month")==target }) p.appendRow("opened",obj("month" to target))
+     prepared.put(target)
+    }
    }
    is F06Command.OpenPeriod -> {
     val target = YearMonth.parse(c.month)
@@ -403,6 +456,11 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
  val p=state.getJSONObject("f06")
  fun integer(o:JSONObject,k:String):Long { val v=o.get(k); if(v !is Int && v !is Long) fail("Planning integers must be exact"); return (v as Number).toLong() }
  if(integer(p,"payloadVersion")!=1L) throw DomainFailure.UnsupportedVersion()
+ p.optJSONArray("preparedMonths")?.strings()?.let { months ->
+  val opened = p.rows("opened").map { it.getString("month") }.toSet()
+  if(months.distinct().size!=months.size || months.any { YearMonth.parse(it).toString()!=it || it !in opened })
+   fail("Invalid prepared months")
+ }
  val plans=p.rows("plans").map { raw -> integer(raw,"version"); integer(raw,"targetMinor"); raw.rows("rows").forEach { integer(it,"minor"); if(it.get("accumulate") !is Boolean) fail("Invalid accumulation flag") }; plan(raw) }
  val templates=p.rows("templates").map { raw -> listOf("version","minor","day","secondDay","intervalMonths","monthlyContributionMinor").forEach { integer(raw,it) }; listOf("householdTotalMinor","ownFixedMinor").forEach { if(!raw.isNull(it)) integer(raw,it) }; listOf("paused","cancelled").forEach { if(raw.get(it) !is Boolean) fail("Invalid template status") }; template(raw) }
  val salaries=p.rows("salaries").map { raw -> integer(raw,"netMinor"); if(!raw.isNull("scheduleDay")) integer(raw,"scheduleDay"); salary(raw) }
@@ -593,3 +651,11 @@ internal fun budgetCategoryMatcher(rows: List<PlanRow>, planRows: List<PlanRow>,
  return { label -> label in exact || categoryKey(label) in normalized }
 }
 
+
+internal data class NextPeriodPreview(
+ val month:String,
+ val prepared:Boolean,
+ val bills:List<PlannedOccurrence>,
+ val installments:List<PlannedOccurrence>,
+ val savings:Map<Currency,Long>,
+)

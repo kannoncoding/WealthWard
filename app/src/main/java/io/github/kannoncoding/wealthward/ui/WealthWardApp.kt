@@ -115,7 +115,9 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var screen by rememberSaveable { mutableStateOf("") }
   val calculatorActive = screen == "calculator" || screen == "calculatorSelection"
   var calculatorDarkOverride by rememberSaveable(calculatorActive) { mutableStateOf<Boolean?>(null) }
-  val screenDark = if (calculatorActive) calculatorDarkOverride ?: isDark else isDark
+  val nextPeriodActive = screen == "nextPeriod"
+  val debtArchiveActive = screen in setOf("sectionDebt", "debtDetail", "debtArchiveHistory", "debtArchiveDetail", "debtArchiveConfirm")
+  val screenDark = nextPeriodActive || debtArchiveActive || if (calculatorActive) calculatorDarkOverride ?: isDark else isDark
   SideEffect {
    (context as? android.app.Activity)?.window?.let { window ->
     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -344,8 +346,15 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     try {
      commitments.execute(command)
      drafts.clear()
-     success = localized("Guardado.")
-     previousPage()
+     if (command is F07Command.ArchiveDebt) {
+      commitmentPlan = commitments.snapshot(currentMonth)
+      previousPage()
+      previousPage()
+      open("debtArchiveDetail", command.debtId)
+     } else {
+      success = localized("Guardado.")
+      previousPage()
+     }
     } catch (e: kotlinx.coroutines.CancellationException) {
      throw e
     } catch (e: Exception) {
@@ -356,7 +365,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   val scroll = key(selected, screen, subject, accountId) { rememberScrollState() }
-  val background = if (calculatorActive) {
+  val background = if (nextPeriodActive || debtArchiveActive) SolidColor(DebtReviewBackground) else if (calculatorActive) {
    val calculatorBackground = if (screenDark) Color(0xFF151515) else Color(0xFFEEE3CC)
    SolidColor(calculatorBackground)
   } else Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
@@ -364,7 +373,17 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
    Box(Modifier.fillMaxSize().background(background).padding(padding), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-    if (calculatorActive) {
+    if (debtArchiveActive) {
+     DebtArchiveScreen(screen, subject, commitmentPlan, snapshot, drafts, busy,
+      failure.ifBlank { commitmentError }, ::back, ::open, showHistory = {
+       previousPage()
+       if (screen != "debtArchiveHistory") open("debtArchiveHistory")
+      }, submit = ::submitCommitment)
+    } else if (nextPeriodActive) {
+     NextPeriodScreen(currentMonth, currentDay, planning, plan, commitmentPlan, snapshot, ::back) { month, debtId ->
+      open("f07installment", "$month/$debtId")
+     }
+    } else if (calculatorActive) {
      val mode = CalculatorMode.entries.firstOrNull { it.name == subject }
      val calculatorItems = remember(currentMonth, snapshot, plan, commitmentPlan) {
       calculatorItems(currentMonth, snapshot, plan, commitmentPlan)
@@ -397,6 +416,15 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen == "f10Restore" -> localized("Restaurar desde respaldo")
       screen == "f10Summary" -> localized("Exportar resumen")
       screen == "correctTransfer" -> localized("Corrección auditada")
+      screen == "f06template" -> {
+       val template = plan.templates.filter { it.id == subject }.maxByOrNull { it.version }
+       when {
+        template?.nature == PlanNature.SUBSCRIPTION -> localized("Editar suscripción")
+        template != null -> localized("Editar gasto")
+        subject == PlanNature.SUBSCRIPTION.name -> localized("Crear suscripción")
+        else -> localized("Crear gasto")
+       }
+      }
       screen.startsWith("f06") -> f06Title(screen)
       screen.startsWith("f07") -> f07Title(screen)
       else -> actionTitle(screen)
