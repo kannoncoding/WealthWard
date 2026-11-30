@@ -170,7 +170,9 @@ internal fun MonthlySummary(
     val savingsMet = projection?.input?.comparison?.plannedSaving
         ?.takeIf { goals -> goals.any { it.minor > 0L } }
         ?.let { lines.none { it.component == ProjectionComponent.SAVING && (it.amount?.minor ?: 0L) > 0L } }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    // The screen column already contributes 12 dp of scaled spacing.
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp * LocalUiSize.current.spacingScale),
+        horizontalArrangement = Arrangement.SpaceEvenly) {
         FinancialIndicator(localized("Pagos al Día"),
             if (projection == null) null else !overdueStatement && (thisMonth + other).none { it.account !in hiddenCardIds && it.date?.isBefore(today) == true }, Modifier.weight(1f))
         FinancialIndicator(localized("Meta Sobrante"),

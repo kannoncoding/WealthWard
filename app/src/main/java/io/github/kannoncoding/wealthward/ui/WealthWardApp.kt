@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
@@ -59,14 +61,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
  var appearance by remember { mutableStateOf(Appearance.entries.firstOrNull { it.name == preferences.getString("mode", null) } ?: Appearance.SYSTEM) }
  var uiSize by remember { mutableStateOf(UiSize.entries.firstOrNull { it.name == preferences.getString("ui_size", null) } ?: UiSize.STANDARD) }
  val isDark = appearance == Appearance.DARK || appearance == Appearance.SYSTEM && isSystemInDarkTheme()
- SideEffect {
-  (context as? android.app.Activity)?.window?.let { window ->
-   androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-    isAppearanceLightStatusBars = !isDark
-    isAppearanceLightNavigationBars = !isDark
-   }
-  }
- }
  WealthTheme(isDark, uiSize) {
   val palette = LocalPalette.current
   val scope = rememberCoroutineScope()
@@ -119,6 +113,17 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   }
   var selected by rememberSaveable { mutableIntStateOf(0) }
   var screen by rememberSaveable { mutableStateOf("") }
+  val calculatorActive = screen == "calculator" || screen == "calculatorSelection"
+  var calculatorDarkOverride by rememberSaveable(calculatorActive) { mutableStateOf<Boolean?>(null) }
+  val screenDark = if (calculatorActive) calculatorDarkOverride ?: isDark else isDark
+  SideEffect {
+   (context as? android.app.Activity)?.window?.let { window ->
+    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+     isAppearanceLightStatusBars = !screenDark
+     isAppearanceLightNavigationBars = !screenDark
+    }
+   }
+  }
   var backStack by rememberSaveable { mutableStateOf(arrayListOf<ArrayList<String>>()) }
   var formMonth by rememberSaveable { mutableStateOf(currentMonth) }
   var occurrenceMonth by rememberSaveable(currentMonth) { mutableStateOf(currentMonth) }
@@ -351,11 +356,26 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   val scroll = key(selected, screen, subject, accountId) { rememberScrollState() }
+  val background = if (calculatorActive) {
+   val calculatorBackground = if (screenDark) Color(0xFF151515) else Color(0xFFEEE3CC)
+   SolidColor(calculatorBackground)
+  } else Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
   Scaffold(containerColor = palette.gradientEnd, contentColor = palette.ink, snackbarHost = { SnackbarHost(exportMessages) }, bottomBar = {
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
-   Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))).padding(padding), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-    Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding().padding(16.dp * uiSize.spacingScale), verticalArrangement = Arrangement.spacedBy(12.dp * uiSize.spacingScale)) {
+   Box(Modifier.fillMaxSize().background(background).padding(padding), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+    if (calculatorActive) {
+     val mode = CalculatorMode.entries.firstOrNull { it.name == subject }
+     val calculatorItems = remember(currentMonth, snapshot, plan, commitmentPlan) {
+      calculatorItems(currentMonth, snapshot, plan, commitmentPlan)
+     }
+     WealthTheme(screenDark) {
+      CompositionLocalProvider(LocalUiSize provides uiSize) {
+       CalculatorScreen(currentMonth, mode, calculatorItems, ready && loadedPlan != null, screenDark, ::back,
+        { open("calculatorSelection", it.name) }, { calculatorDarkOverride = !screenDark })
+      }
+     }
+    } else Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding().padding(16.dp * uiSize.spacingScale), verticalArrangement = Arrangement.spacedBy(12.dp * uiSize.spacingScale)) {
      val summaryHome = screen.isEmpty() && selected == 0
      if (screen.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       CompactRecordAction(localized(if (accountDetail) "← Todos los productos" else "Volver"), enabled = !busy) { back() }
@@ -476,10 +496,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         snapshot.accounts.find { it.id == accountId }?.let { account ->
          val bills = monthlyBills[account.id].orEmpty()
          AccountCard(account, bills, detailed = true)
-         AccountActions(listOf(
-          CompactAction(localized("Gastos y apps del mes"), localized("Gastos y apps del mes")) { open("accountBills") },
-          CompactAction(localized("Movimientos del mes"), localized("Movimientos del mes")) { open("accountMovements") },
-         ))
+         AccountMonthActions { route -> open(route) }
          GoldClasp()
          Text(localized("Más opciones"), style = MaterialTheme.typography.titleLarge)
          AccountActions(buildList {
@@ -548,7 +565,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        }
        if (snapshot.accounts.none { it.reserves.isNotEmpty() }) Text(localized("Aún no hay reservas. Asigna dinero disponible para comenzar."))
       }
-      selected == 2 -> FinanceMenu(::open)
+      selected == 2 -> {
+       CalculatorEntry(currentMonth) { open("calculator") }
+       FinanceMenu(::open)
+      }
       else -> ConfigurationMenu(::open)
      }
      Spacer(Modifier.height(24.dp))

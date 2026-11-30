@@ -10,6 +10,16 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = set("""
+app/src/main/java/io/github/kannoncoding/wealthward/ui/Calculator.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/CalculatorData.kt
+app/src/test/java/io/github/kannoncoding/wealthward/ui/CalculatorTest.kt
+app/src/main/res/drawable/ic_calculator_back.xml
+app/src/main/res/drawable/ic_calculator_calc.xml
+app/src/main/res/drawable/ic_calculator_entry_next.xml
+app/src/main/res/drawable/ic_calculator_gold.xml
+app/src/main/res/drawable/ic_calculator_moon.xml
+app/src/main/res/drawable/ic_calculator_next.xml
+app/src/main/res/drawable/ic_calculator_sun.xml
 app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/AccountMonthUiTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/data/CategoryCatalog.kt
 app/src/main/java/io/github/kannoncoding/wealthward/domain/Categories.kt
@@ -27,6 +37,8 @@ app/src/main/res/drawable-nodpi/wealthward_launcher_art.png
 app/src/main/res/mipmap-anydpi/ic_wealthward_launcher.xml
 app/src/main/res/mipmap-anydpi-v26/ic_wealthward_launcher.xml
 app/src/main/res/drawable/ic_notification_dollar.xml
+app/src/main/res/drawable/ic_account_month_receipt.xml
+app/src/main/res/drawable/ic_account_month_arrows.xml
 app/src/main/res/values-v31/themes.xml
 app/src/main/res/font/inter_variable.ttf
 app/src/main/res/raw/inter_license.txt

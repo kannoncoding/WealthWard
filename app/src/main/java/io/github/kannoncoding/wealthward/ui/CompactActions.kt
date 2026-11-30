@@ -1,6 +1,13 @@
 package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.sp
+import io.github.kannoncoding.wealthward.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +64,35 @@ internal fun MovementActions(open: (String, String) -> Unit) {
 @Composable
 internal fun AccountActions(actions: List<CompactAction>) {
     ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.ink, Int.MAX_VALUE)
+}
+
+@Composable
+internal fun AccountMonthActions(open: (String) -> Unit) {
+    val palette = LocalPalette.current
+    val spacing = LocalUiSize.current.spacingScale
+    val outline = if (palette.base == Color(0xFF151515)) Color(0xFF8C867B) else Color(0xFF898175)
+    val shape = RoundedCornerShape(12.dp * spacing)
+    val actions = listOf(
+        Triple(localized("Gastos y apps del mes"), R.drawable.ic_account_month_receipt, "accountBills"),
+        Triple(localized("Movimientos del mes"), R.drawable.ic_account_month_arrows, "accountMovements"),
+    )
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp * spacing)) {
+        actions.forEach { (label, icon, route) ->
+            Row(
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                    .panelShape(palette.panel, radius = 12)
+                    .border(1.dp, outline, shape)
+                    .clickable(role = Role.Button) { open(route) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp), tint = palette.ink)
+                Text(label, color = palette.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
 }
 
 @Composable

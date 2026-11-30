@@ -2,6 +2,7 @@ package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,7 +17,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -178,6 +183,62 @@ class AccountMonthUiTest {
             assertWholeLabel(title)
         }
     }
+    @Test fun accountMonthIconButtonsKeepTheirLabelsRoutesAndTouchTargets() {
+        val dark = mutableStateOf(false)
+        val routes = mutableListOf<String>()
+        ui.setContent {
+            WealthTheme(dark.value) {
+                Box(Modifier.width(358.dp)) { AccountMonthActions { routes.add(it) } }
+            }
+        }
+        val bills = ui.onNodeWithText("Gastos y apps del mes")
+        val movements = ui.onNodeWithText("Movimientos del mes")
+        for (darkMode in listOf(false, true)) {
+            ui.runOnIdle { dark.value = darkMode }
+            bills.assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+            movements.assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        }
+        ui.runOnIdle {
+            org.junit.Assert.assertEquals(listOf("accountBills", "accountMovements", "accountBills", "accountMovements"), routes)
+        }
+    }
+
+    @Test fun calculatorKeepsCurrencyTotalsPinnedAndClearsSelectionAfterScrolling() {
+        val dark = mutableStateOf(false)
+        val expenses = listOf(
+            CalculatorItem("rent", CalculatorGroup.EXPENSES, "Renta", "Gasto mensual", Currency.CRC,
+                CalculatorAmount("", 23_000_000L)),
+            CalculatorItem("music", CalculatorGroup.EXPENSES, "Música Plus", "Suscripción mensual", Currency.USD,
+                CalculatorAmount("", 1_299L)),
+        )
+        val reserve = CalculatorItem("fund", CalculatorGroup.SAVINGS, "Fondo de emergencia", "Ahorro",
+            Currency.CRC, CalculatorAmount("Reserva actual", 5_000_000L),
+            CalculatorAmount("Meta deseada", 10_000_000L))
+        ui.setContent {
+            WealthTheme(dark.value) {
+                Box(Modifier.width(390.dp).height(520.dp)) {
+                    CalculatorScreen("2026-11", CalculatorMode.ALL, expenses + reserve, true, dark.value,
+                        {}, {}, { dark.value = !dark.value })
+                }
+            }
+        }
+        ui.onNodeWithText("Renta").performClick()
+        ui.onNodeWithText("Música Plus").performClick()
+        val total = ui.onNodeWithText("TOTAL SELECCIONADO")
+        val top = total.getUnclippedBoundsInRoot().top
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Fondo de emergencia"))
+        ui.onNodeWithText("Fondo de emergencia").performClick()
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Meta deseada"))
+        ui.onNodeWithText("Meta deseada").performClick()
+        ui.onNodeWithText("330.000,00").assertIsDisplayed()
+        ui.onNodeWithText("12,99").assertIsDisplayed()
+        org.junit.Assert.assertEquals(top, total.getUnclippedBoundsInRoot().top)
+        ui.onNodeWithContentDescription("Ver Oscuro").performClick()
+        ui.onNodeWithText("330.000,00").assertIsDisplayed()
+        ui.onNodeWithText("Limpiar selección").performClick()
+        ui.onAllNodes(hasText("0,00")).assertCountEquals(2)
+    }
+
     @Test fun financeHubOpensEachModuleInTheRequestedOrder() {
         val routes = mutableListOf<String>()
         val sections = listOf("Cuentas", "Gastos y Suscripciones", "Ingresos Fijos", "Deudas y Préstamos", "Ahorros y Metas")

@@ -133,3 +133,16 @@
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/CalendarDateField.kt
 !/app/src/androidTest/java/io/github/kannoncoding/wealthward/data/CategoryCatalogTest.kt
 !/app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/AccountMonthUiTest.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/Calculator.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/CalculatorData.kt
+!/app/src/test/java/io/github/kannoncoding/wealthward/ui/CalculatorTest.kt
+!/app/src/main/res/drawable/ic_calculator_back.xml
+!/app/src/main/res/drawable/ic_calculator_calc.xml
+!/app/src/main/res/drawable/ic_calculator_entry_next.xml
+!/app/src/main/res/drawable/ic_calculator_gold.xml
+!/app/src/main/res/drawable/ic_calculator_moon.xml
+!/app/src/main/res/drawable/ic_calculator_next.xml
+!/app/src/main/res/drawable/ic_calculator_sun.xml
+
+!/app/src/main/res/drawable/ic_account_month_receipt.xml
+!/app/src/main/res/drawable/ic_account_month_arrows.xml

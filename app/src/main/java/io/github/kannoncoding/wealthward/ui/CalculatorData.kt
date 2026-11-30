@@ -1,0 +1,80 @@
+package io.github.kannoncoding.wealthward.ui
+
+import io.github.kannoncoding.wealthward.data.debtAccount
+import io.github.kannoncoding.wealthward.domain.Currency
+import io.github.kannoncoding.wealthward.domain.F05Snapshot
+import io.github.kannoncoding.wealthward.domain.F06Snapshot
+import io.github.kannoncoding.wealthward.domain.F07Snapshot
+import io.github.kannoncoding.wealthward.domain.PlanNature
+import io.github.kannoncoding.wealthward.domain.Recurrence
+import io.github.kannoncoding.wealthward.domain.ReserveFundKind
+import java.math.BigInteger
+
+internal enum class CalculatorGroup(val label: String) {
+    EXPENSES("Gastos y Suscripciones"),
+    DEBTS("Deudas y Préstamos"),
+    SAVINGS("Ahorros"),
+}
+
+internal data class CalculatorAmount(val label: String, val minor: BigInteger) {
+    constructor(label: String, minor: Long) : this(label, BigInteger.valueOf(minor))
+}
+
+internal data class CalculatorItem(
+    val id: String,
+    val group: CalculatorGroup,
+    val name: String,
+    val detail: String,
+    val currency: Currency,
+    val primary: CalculatorAmount,
+    val alternative: CalculatorAmount? = null,
+) {
+    fun amount(useAlternative: Boolean) = if (useAlternative) alternative ?: primary else primary
+}
+
+internal fun calculatorItems(
+    month: String, ledger: F05Snapshot, plan: F06Snapshot, commitments: F07Snapshot,
+): List<CalculatorItem> = buildList {
+    val expenseTypes = setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION)
+    val templates = plan.templates.associateBy { it.id to it.version }
+    plan.occurrences.filter { it.nominalMonth == month && it.nature in expenseTypes }
+        .sortedByDescending { it.templateVersion }
+        .distinctBy { Triple(it.templateId, it.nominalMonth, it.slot) }
+        .sortedWith(compareBy({ it.nature }, { it.dueDate }, { it.id }))
+        .forEach {
+            val monthly = templates[it.templateId to it.templateVersion]?.frequency == Recurrence.MONTHLY
+            val detail = when {
+                it.nature == PlanNature.SUBSCRIPTION -> if (monthly) "Suscripción mensual" else "Suscripción"
+                monthly -> "Gasto mensual"
+                else -> "Gasto programado"
+            }
+            add(CalculatorItem("expense:${it.templateId}:${it.nominalMonth}:${it.slot}", CalculatorGroup.EXPENSES, it.name, detail,
+                it.currency, CalculatorAmount("", it.confirmedMinor ?: it.expectedMinor)))
+        }
+    val installments = commitments.installments.filter { it.nominalMonth == month }.associateBy { it.templateId }
+    commitments.debts.forEach { status ->
+        val debt = status.debt
+        val installment = installments[debtAccount(debt.id)]?.paymentTotalMinor ?: 0L
+        add(CalculatorItem("debt:${debt.id}", CalculatorGroup.DEBTS, debt.name, "Deuda", debt.currency,
+            CalculatorAmount("Cuota del mes", installment),
+            CalculatorAmount("Saldo pendiente", status.principalMinor)))
+    }
+    val accounts = ledger.accounts.associateBy { it.id }
+    ledger.funds.filter { !it.archived && it.kind != ReserveFundKind.PROJECT }.forEach { fund ->
+        val reserves = fund.balances.groupBy { accounts[it.accountId]?.currency }
+        val currencies = listOfNotNull(fund.currency).ifEmpty { reserves.keys.filterNotNull() }
+        currencies.forEach { currency ->
+            val reserved = reserves[currency].orEmpty().fold(BigInteger.ZERO) { sum, balance ->
+                sum + BigInteger.valueOf(balance.minor)
+            }
+            add(CalculatorItem("fund:${fund.id}:${currency.name}", CalculatorGroup.SAVINGS, fund.name,
+                "Ahorro", currency, CalculatorAmount("Reserva actual", reserved),
+                fund.targetMinor?.let { CalculatorAmount("Meta deseada", it) }))
+        }
+    }
+}.distinctBy { it.id }
+
+internal fun calculatorTotal(
+    items: List<CalculatorItem>, selected: Set<String>, alternatives: Set<String>,
+): Map<Currency, BigInteger> = items.distinctBy { it.id }.filter { it.id in selected }.groupingBy { it.currency }
+    .fold(BigInteger.ZERO) { sum, item -> sum + item.amount(item.id in alternatives).minor }
