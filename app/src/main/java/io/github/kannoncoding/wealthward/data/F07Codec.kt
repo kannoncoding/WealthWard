@@ -89,6 +89,7 @@ internal fun JSONObject.debtPayment() = DebtPayment(
     getString("id"), getString("debtId"), getString("accountId"), getString("date"), f07Text("installmentMonth"),
     f07Long("principalMinor"), f07Long("interestMinor"), f07Long("chargesMinor"),
     f07OptionalLong("actualNextInstallmentMinor"), optionalInt("actualRemainingMonths"),
+    f07OptionalLong("scheduledExpectedMinor"), f07Text("installmentShortfall")?.let(InstallmentShortfall::valueOf),
 )
 internal fun JSONObject.creditorBalance() = CreditorBalance(
     getString("id"), getString("debtId"), getString("date"), f07Long("principalMinor"), getString("reference"),

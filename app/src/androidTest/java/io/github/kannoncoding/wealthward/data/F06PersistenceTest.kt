@@ -17,6 +17,26 @@ class F06PersistenceTest {
  private suspend fun F05Repository.cash(amount:Long=50000000,id:String="cash",currency:Currency=Currency.CRC,kind:String="CASH") { execute(F05Command.CreateAccount("create:$id",id,id,"Account $id",currency,kind,amount,"2026-01-01")) }
  private fun bill(id:String="bill",minor:Long=2500000,month:String="2027-01",frequency:Recurrence=Recurrence.MONTHLY)=RecurringTemplate(id,1,"Service $id","Essentials",PlanNature.FIXED,minor,Currency.CRC,month,frequency,31,suggestedAccountId="cash")
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Expected invalid command") } catch (_:DomainFailure) {} }
+ @Test fun definitiveLowerBillDoesNotBecomeAnUndatedProjectionGap(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   val today = java.time.LocalDate.now(BusinessTime.zone)
+   val month = today.toString().take(7)
+   val recurring = bill(minor = 50_000, month = month).copy(day = 1)
+   repo.planning.execute(F06Command.SavePlan("plan", PeriodPlan(month, 1, listOf(
+    PlanRow("electricity", recurring.name, recurring.group, PlanNature.FIXED, 50_000, Currency.CRC, "cash")
+   ))))
+   repo.planning.execute(F06Command.SaveTemplate("bill-template", recurring))
+   repo.planning.execute(F06Command.OpenPeriod("bill-month", month))
+   val item = repo.planning.snapshot(month).occurrences.single()
+   repo.planning.execute(F06Command.Pay("bill-final", item.id, "cash", 42_000, today.toString(), 50_000))
+   val lines = F08Repository(db).snapshot(month, today, Currency.CRC).lines
+   assertFalse(lines.any { it.component == ProjectionComponent.OBLIGATION })
+  } finally { db.close() }
+ }
+
  @Test fun salaryConfirmationOnlyCreditsOnceAndUsesTheAssignedAccount(): Unit = runBlocking {
   val db = database()
   try {
@@ -31,15 +51,19 @@ class F06PersistenceTest {
    repo.planning.execute(F06Command.OpenPeriod("open-salary", month))
    assertTrue(repo.workspace.snapshot().operations.isEmpty())
    fails { repo.planning.confirmSalary(id, "different-account", 80_000) }
-   repo.planning.confirmSalary(id, "salary-account", 80_000)
-   repo.planning.confirmSalary(id, "salary-account", 80_000)
+   repo.planning.confirmSalary(id, "salary-account", 80_000, 82_000)
+   repo.planning.confirmSalary(id, "salary-account", 80_000, 82_000)
    val ledger = repo.workspace.snapshot()
    val receipt = ledger.operations.single()
    assertEquals("INCOME", receipt.type)
    assertEquals("salary-account", receipt.accountId)
    assertEquals(now.toString(), receipt.date)
-   assertEquals(90_000L, ledger.accounts.first { it.id == "salary-account" }.balanceMinor)
-   assertEquals(listOf(receipt.id), repo.planning.snapshot(month).occurrences.single().paymentIds)
+   assertEquals(92_000L, ledger.accounts.first { it.id == "salary-account" }.balanceMinor)
+   val occurrence = repo.planning.snapshot(month).occurrences.single()
+   assertEquals(listOf(receipt.id), occurrence.paymentIds)
+   assertEquals(80_000L, occurrence.expectedMinor)
+   assertEquals(0L, occurrence.paymentPendingMinor)
+   assertEquals(listOf(82_000L), occurrence.confirmedAmounts)
   } finally { db.close() }
  }
  @Test fun rolloverKeepsOriginalObligationsAndDoesNotPostTheSalary(): Unit = runBlocking {
@@ -92,7 +116,7 @@ class F06PersistenceTest {
    repo.planning.execute(F06Command.SaveExtraIncome("new-extra",extra))
    val occurrence = repo.planning.snapshot().occurrences.first { it.templateId == "recurring-extra:consulting" && it.dueDate == today.toString() }
    assertEquals(1_500L,repo.workspace.snapshot().accounts.single().balanceMinor)
-   val receipt = F06Command.Pay("received-extra",occurrence.id,"cash",300,today.toString())
+   val receipt = F06Command.Pay("received-extra",occurrence.id,"cash",280,today.toString(), closingPendingMinor = 300)
    repeat(2) { repo.planning.execute(receipt) }
    repo.planning.execute(F06Command.SaveExtraIncome("edit-extra",extra.copy(version=2,expectedMinor=400)))
    val edited = repo.planning.snapshot().occurrences.filter { it.templateId == occurrence.templateId && it.dueDate > today.toString() }
@@ -103,9 +127,11 @@ class F06PersistenceTest {
    repo.restoreFixture(repo.exportFixture())
    val history = repo.planning.snapshot().occurrences.single { it.templateId == occurrence.templateId }
    assertEquals(occurrence.id,history.id)
-   assertEquals(300L,history.paidMinor)
+   assertEquals(280L,history.paidMinor)
+   assertEquals(0L,history.paymentPendingMinor)
    assertEquals(300L,history.expectedMinor)
-   assertEquals(1_800L,repo.workspace.snapshot().accounts.single().balanceMinor)
+   assertEquals(listOf(280L),history.confirmedAmounts)
+   assertEquals(1_780L,repo.workspace.snapshot().accounts.single().balanceMinor)
   } finally { db.close() }
  }
 

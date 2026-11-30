@@ -111,36 +111,58 @@ class F06UiTest {
   assertEquals(listOf("2027-02-05","2027-02-12","2027-02-19","2027-02-26"), snapshot().occurrences.map { it.dueDate }.sorted())
   assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
  }
- @Test fun t05SalaryExpectationRequiresRealReceiptAndPartialPayment() {
+ @Test fun t05SalaryExpectationRequiresRealReceiptAndClosesAtActualAmount() {
   text("Salario neto","2000"); text("Motivo de la versión","Alta de prueba"); click("Guardar"); saved()
   assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
   runBlocking { repo.execute(F06Command.OpenPeriod("open","2027-02")) }; refresh()
   val occurrence=snapshot().occurrences.single()
   assertEquals("2027-02-26",occurrence.dueDate)
   open("f06pay",occurrence.id)
-  text("Monto/Importe real recibido o pagado","1500"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-26"); click("Guardar")
-  ui.onNodeWithText("Confirma el movimiento real",substring=true).assertExists()
-  assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
-  click("Confirmo que este movimiento realmente ocurrió"); click("Guardar"); saved()
+  text("Monto/Importe real recibido o pagado","1500"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-26"); click("Guardar"); saved()
   assertEquals(150000L,snapshot().occurrences.single().paidMinor)
-  assertEquals(50000L,snapshot().occurrences.single().pendingMinor)
+  assertEquals(0L,snapshot().occurrences.single().pendingMinor)
+  assertEquals(200000L,snapshot().occurrences.single().expectedMinor)
+  assertEquals(listOf(150000L),snapshot().occurrences.single().confirmedAmounts)
   assertEquals(1,runBlocking { ledger.snapshot() }.operations.size)
  }
  @Test fun t06ConfirmActualThenPayPartAndRestWithoutDuplicateExpense() {
   seedTemplate(); refresh(); val id=snapshot().occurrences.single().id
   open("f06confirm",id); text("Monto/Importe real total","1200"); click("Guardar"); saved()
-  open("f06pay",id); text("Monto/Importe real recibido o pagado","400"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Confirmo que este movimiento realmente ocurrió"); click("Guardar"); saved()
+  open("f06pay",id); click("Registrar abono parcial"); text("Monto/Importe real recibido o pagado","400"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
   assertEquals(80000L,snapshot().occurrences.single().pendingMinor)
-  open("f06pay",id); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Confirmo que este movimiento realmente ocurrió"); click("Guardar"); saved()
+  open("f06pay",id); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
   assertEquals(0L,snapshot().occurrences.single().pendingMinor)
   assertEquals(2,runBlocking { ledger.snapshot() }.operations.size)
+ }
+ @Test fun englishBillPaymentUsesActualAndPreservesTheNextEstimate() {
+  seedTemplate(); refresh()
+  val first = snapshot().occurrences.single()
+  val context = InstrumentationRegistry.getInstrumentation().targetContext
+  val previousLanguage = AppLanguage.current
+  try {
+   ui.runOnIdle { AppLanguage.select(context, AppLanguage.ENGLISH) }
+   open("f06pay", first.id)
+   ui.onNodeWithText("The amount paid settles this bill.").assertExists()
+   text(localized("Monto/Importe real recibido o pagado"), "800")
+   ui.selectCalendarDate(localized("Fecha real del movimiento"), "2027-02-28")
+   click(localized("Guardar")); saved()
+   val settled = snapshot().occurrences.single()
+   assertEquals(100000L, settled.expectedMinor)
+   assertEquals(listOf(80000L), settled.confirmedAmounts)
+   assertEquals(0L, settled.paymentPendingMinor)
+   assertEquals(80000L, runBlocking { ledger.snapshot() }.operations.single().expenseMinor)
+   runBlocking { repo.execute(F06Command.OpenPeriod("open-next", "2027-03")) }
+   val next = snapshot().occurrences.single { it.nominalMonth == "2027-03" }
+   assertEquals(100000L, next.paymentPendingMinor)
+  } finally {
+   ui.runOnIdle { AppLanguage.select(context, previousLanguage) }
+  }
  }
  @Test fun alreadyDeductedClosesBillWithoutPostingAnotherDebit() {
   seedTemplate(); refresh()
   val item = snapshot().occurrences.single()
   open("f06pay",item.id)
   text("Monto/Importe real recibido o pagado","0")
-  click("Confirmo que este movimiento realmente ocurrió")
   click("Guardar")
   assertEquals(item.pendingMinor,snapshot().occurrences.single().pendingMinor)
   click("Este pago ya se había descontado de la cuenta seleccionada")
@@ -158,7 +180,7 @@ class F06UiTest {
   text("Nombre de la obligación","Cuota de prueba"); text("Monto/Importe propio estimado","1000"); text("Día nominal (1–31)","31"); text("Motivo de esta revisión","Alta de prueba"); click("Guardar"); saved()
   runBlocking { repeat(3) { repo.execute(F06Command.OpenPeriod("open-$it","2027-02")) } }; refresh()
   val item=snapshot().occurrences.single(); assertEquals("2027-02-28",item.dueDate)
-  open("f06pay",item.id); text("Monto/Importe real recibido o pagado","100"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Confirmo que este movimiento realmente ocurrió"); click("Guardar"); saved()
+  open("f06pay",item.id); click("Registrar abono parcial"); text("Monto/Importe real recibido o pagado","100"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
   open("f06template",item.templateId); text("Vigente desde · AAAA-MM","2027-03"); text("Monto/Importe propio estimado","2000"); text("Motivo de esta revisión","Revisión futura"); click("Guardar"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("march","2027-03")) }
   val rows=snapshot().occurrences
@@ -177,7 +199,7 @@ class F06UiTest {
   open("release"); text("Monto/Importe a liberar","1000"); click("Guardar"); saved()
   assertEquals(100000L,snapshot().occurrences.single().pendingMinor)
   assertEquals(0L,runBlocking { ledger.snapshot() }.accounts.single().reservedMinor)
-  open("f06pay",id); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Confirmo que este movimiento realmente ocurrió"); click("Guardar"); saved()
+  open("f06pay",id); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
   assertEquals(0L,snapshot().occurrences.single().pendingMinor)
   assertEquals(1,runBlocking { ledger.snapshot() }.operations.size)
   assertEquals(49900000L,runBlocking { ledger.snapshot() }.accounts.single().balanceMinor)

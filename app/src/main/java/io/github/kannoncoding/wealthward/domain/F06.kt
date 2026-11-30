@@ -46,7 +46,7 @@ sealed interface F06Command {
  data class CopyPeriod(override val requestId:String,val sourceMonth:String,val targetMonth:String):F06Command
  data class ConfirmAmount(override val requestId:String,val occurrenceId:String,val minor:Long):F06Command
  data class ConfirmPreviouslyDeducted(override val requestId:String,val occurrenceId:String,val accountId:String,val date:String):F06Command
- data class Pay(override val requestId:String,val occurrenceId:String,val accountId:String,val minor:Long,val date:String):F06Command
+ data class Pay(override val requestId:String,val occurrenceId:String,val accountId:String,val minor:Long,val date:String,val closingPendingMinor:Long?=null):F06Command
  data class LinkPayment(override val requestId:String,val occurrenceId:String,val operationId:String):F06Command
  data class ExtraordinaryIncome(override val requestId:String,val id:String,val name:String,val month:String,val dueDate:String,val expectedMinor:Long,val currency:Currency,val accountId:String?=null, val reason:String="", val scheduleDay:Int?=null):F06Command
  data class FundAnnual(override val requestId:String,val occurrenceId:String,val accountId:String,val minor:Long):F06Command

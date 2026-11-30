@@ -20,6 +20,11 @@ class F07Repository(private val db: WealthDatabase) {
 
     internal suspend fun debts(): List<DebtStatus> = load().debtStatuses()
 
+    internal suspend fun installment(month: String, debtId: String): PlannedOccurrence? =
+        commitmentInstallments(load(), month).firstOrNull {
+            it.templateId == debtAccount(debtId) && it.nominalMonth == month
+        }
+
     suspend fun snapshot(month: String = YearMonth.now(BusinessTime.zone).toString()): F07Snapshot = db.withTransaction {
         val state = load()
         val data = state.commitments()
@@ -28,20 +33,24 @@ class F07Repository(private val db: WealthDatabase) {
         val goals = data.f07Rows("goals").map { state.editedGoal(it.savingGoal()) }
         val events = data.f07Rows("savingEvents").map { it.savingEvent() }
         val plan = F06Repository(db).snapshot(month)
+        val hiddenIds = financial.accounts.filter { it.hiddenFromSummary }.map { it.id }.toSet()
+        val hiddenCards = financial.accounts.filter { it.hiddenFromSummary && it.kind == "LIABILITY" }.map { it.id }.toSet()
         val margin = Currency.entries.associateWith { currency ->
-            val accounts = financial.accounts.filter { !it.archived && it.kind == "CASH" && it.currency == currency }
-            val obligations = plan.occurrences.filter { it.currency == currency && it.financingMonth <= month && it.nature != PlanNature.INCOME }
+            val accounts = financial.accounts.filter { !it.archived && !it.hiddenFromSummary && it.kind == "CASH" && it.currency == currency }
+            val obligations = plan.occurrences.filter { it.currency == currency && it.financingMonth <= month && it.nature != PlanNature.INCOME && it.suggestedAccountId !in hiddenCards }
             val currentPurposes = obligations.mapNotNull { it.purposeId }.toSet()
             val liquid = f07Sum(accounts.map { account ->
                 Math.subtractExact(account.balanceMinor, f07Sum(account.reserves.filter { it.purposeId !in currentPurposes }.map { it.minor }))
             })
             val expectedIncome = f07Sum(plan.occurrences.filter {
-                it.currency == currency && it.financingMonth == month && it.nature == PlanNature.INCOME && it.confirmedMinor != null
+                it.currency == currency && it.financingMonth == month && it.nature == PlanNature.INCOME && it.confirmedMinor != null && it.suggestedAccountId !in hiddenIds
             }.map { it.pendingMinor })
             val variables = f07Sum(plan.comparisons.filter { it.currency == currency && it.nature == PlanNature.VARIABLE_NEED }
                 .map { Math.subtractExact(it.budgetMinor, it.consumptionMinor).coerceAtLeast(0L) })
             Math.subtractExact(Math.subtractExact(Math.addExact(liquid, expectedIncome), f07Sum(obligations.map { it.pendingMinor })), variables)
         }.toMutableMap()
+        val hiddenCash = financial.accounts.filter { it.kind == "CASH" && it.hiddenFromSummary && !it.archived }
+            .associate { it.id to it.unassignedMinor }.toMutableMap()
         val savings = goals.sortedWith(compareBy<SavingGoal> { it.priority }.thenBy { it.targetDate }.thenBy { it.id }).map { goal ->
             val related = events.filter { it.goalId == goal.id || it.destinationGoalId == goal.id }
             val monthly = netSavingContributions(data, goal.id, month)
@@ -49,9 +58,12 @@ class F07Repository(private val db: WealthDatabase) {
             val funded = f07Sum(accounts.map { it.minor })
             val pending = if (state.fundIsArchived(savingPurpose(goal.id))) 0 else
                 minOf(CommitmentMath.pendingSaving(goal.monthlyMinor, monthly), (goal.targetMinor - funded).coerceAtLeast(0))
-            val available = margin.getValue(goal.currency)
+            val linked = financial.funds.find { it.id == savingPurpose(goal.id) }?.preferredAccountId
+            val restricted = hiddenCash[linked]
+            val available = restricted ?: margin.getValue(goal.currency)
             val attainable = CommitmentMath.attainableSaving(pending, available)
-            margin[goal.currency] = available - attainable
+            if (linked != null && restricted != null) hiddenCash[linked] = restricted - attainable
+            else margin[goal.currency] = available - attainable
             SavingStatus(goal, accounts, funded, related, monthly, attainable)
         }
         val byOperation = financial.operations.associateBy { it.id }
@@ -133,11 +145,12 @@ class F07Repository(private val db: WealthDatabase) {
                 val principal = entries.lastOrNull { !it.voided }?.resultingPrincipal ?: debt.openingMinor
                 validateDebtPayment(payment, debt, principal, dao.accounts())
                 validateDebtDate(debt, entries, day)
-                // Validate the logical installment before posting. A verified last installment can differ from the estimate.
                 payment.installmentMonth?.let { month ->
-                    if (commitmentInstallments(state, month).none { it.templateId == debtAccount(debt.id) && it.nominalMonth == month }) {
-                        f07Invalid("Choose a scheduled installment")
-                    }
+                    val occurrence = commitmentInstallments(state, month).firstOrNull {
+                        it.templateId == debtAccount(debt.id) && it.nominalMonth == month
+                    } ?: f07Invalid("Choose a scheduled installment")
+                    if (payment.scheduledExpectedMinor != null && payment.scheduledExpectedMinor != occurrence.pendingMinor)
+                        f07Invalid("The scheduled installment has changed. Review the current amount and try again.")
                 }
                 ledger.postDebtPayment(state, debt, payment, linkId)
                 data.f07Add("payments", row(payment, command.requestId)
@@ -173,7 +186,14 @@ class F07Repository(private val db: WealthDatabase) {
                     event.destinationGoalId?.let { state.fundIsArchived(savingPurpose(it)) } == true)
                     f07Invalid("Archived funds cannot receive new allocations")
                 validateSavingEvent(event, data, dao.accounts())
-                val account = ledger.snapshot().accounts.first { it.id == event.accountId }
+                val financialState = ledger.snapshot()
+                val account = financialState.accounts.first { it.id == event.accountId }
+                val fundAccount = financialState.funds.find { it.id == savingPurpose(goal.id) }?.preferredAccountId
+                if (account.hiddenFromSummary && event.action == SavingAction.EXTERNAL && fundAccount != account.id)
+                    f07Invalid("Vinculá el fondo a esta cuenta oculta antes de aportar.")
+                val destination = financialState.accounts.find { it.id == event.destinationAccountId }
+                if (destination?.hiddenFromSummary == true && fundAccount != destination.id)
+                    f07Invalid("Vinculá el fondo a esta cuenta oculta antes de aportar.")
                 if (account.openingDate?.let { LocalDate.parse(event.date) < LocalDate.parse(it) } == true) f07Invalid("Event predates account opening")
                 val purpose = savingPurpose(goal.id)
                 val savedEvent = row(event, command.requestId).put("ledgerRequestId", linkId)
@@ -324,12 +344,18 @@ internal fun validateDebtPayment(payment: DebtPayment, debt: Debt, remaining: Lo
     val nominal = payment.installmentMonth?.let(YearMonth::parse)
     val first = YearMonth.from(LocalDate.parse(debt.firstDueDate))
     if (payment.principalMinor !in 0..remaining || payment.interestMinor < 0 || payment.chargesMinor < 0 ||
-        payment.totalMinor <= 0 || remaining == 0L || (payment.extra && payment.principalMinor <= 0) ||
-        payment.actualNextInstallmentMinor?.let { !payment.extra || it <= 0 } == true ||
-        payment.actualRemainingMonths?.let { !payment.extra || it !in 1..600 } == true ||
+        payment.totalMinor <= 0 || (remaining == 0L && payment.scheduledExpectedMinor == null) ||
+        (payment.extra && payment.principalMinor <= 0) ||
+        payment.actualNextInstallmentMinor?.let { !(payment.extra || payment.hasExcess) || it <= 0 } == true ||
+        payment.actualRemainingMonths?.let { !(payment.extra || payment.hasExcess) || it !in 1..600 } == true ||
         (nominal != null && (ChronoUnit.MONTHS.between(first, nominal) !in 0..1199 ||
             ChronoUnit.MONTHS.between(first, nominal) % debt.intervalMonths != 0L))) {
         f07Invalid("Enter valid principal, interest and charges for an open term debt")
+    }
+    val expected = payment.scheduledExpectedMinor
+    if ((expected != null && (nominal == null || expected <= 0)) ||
+        ((expected != null && payment.totalMinor < expected) != (payment.installmentShortfall != null))) {
+        f07Invalid("Choose how to handle the installment shortfall")
     }
 }
 

@@ -55,3 +55,43 @@ internal fun JSONObject.validateCategoryCatalog() {
    throw DomainFailure.Invalid("Invalid category catalog")
  }
 }
+
+
+internal fun JSONObject.renameCategory(id: String, requestedName: String) {
+ val catalog = categoryCatalog()
+ val source = catalog.find { it.id == id } ?: throw DomainFailure.Invalid("Categoría no encontrada.")
+ val name = requestedName.trim()
+ if (name.isBlank()) throw DomainFailure.Invalid("Ingresá un nombre para la categoría.")
+ val target = categoryId(name)
+ if (catalog.any { it.id == target && it.id != id })
+  throw DomainFailure.Invalid("Ya existe una categoría con ese nombre.")
+
+ fun JSONObject.renameField(key: String) {
+  val label = optString(key)
+  if (categoryId(label) == source.id) put(key, name)
+ }
+
+ categoryRows("categories").find { it.getString("id") == id }?.put("id", target)?.put("name", name)
+ categoryRows("operations").filter { it.getString("type") in setOf("EXPENSE", "INCOME", "CREDIT_PURCHASE") }
+  .forEach { operation ->
+   operation.renameField("category")
+   operation.categoryRows("splits").forEach { it.renameField("category") }
+  }
+ optJSONObject("f06")?.let { planning ->
+  planning.categoryRows("plans").forEach { plan ->
+   val rows = plan.categoryRows("rows").filter {
+    it.getString("nature") in setOf(PlanNature.VARIABLE_NEED.name, PlanNature.FREE.name) &&
+     categoryId(it.getString("name")) == id
+   }
+   if (rows.groupBy { it.getString("currency") }.values.any { it.size > 1 })
+    throw DomainFailure.Invalid("La categoría pertenece a varios grupos del mismo presupuesto histórico.")
+   rows.forEach { it.renameField("name") }
+  }
+  planning.categoryRows("templates").filter { it.getString("nature") in setOf(PlanNature.FIXED.name, PlanNature.SUBSCRIPTION.name) }
+   .forEach { template ->
+    if (template.isNull("category")) {
+     if (categoryId(template.getString("name")) == id) template.put("category", name)
+    } else template.renameField("category")
+   }
+ }
+}

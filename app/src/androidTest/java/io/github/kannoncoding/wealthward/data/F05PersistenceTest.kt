@@ -17,6 +17,35 @@ class F05PersistenceTest {
  private fun database() = Room.inMemoryDatabaseBuilder(context,WealthDatabase::class.java).build()
  private suspend fun F05Repository.cash(id:String="a",amount:Long=50000000,currency:Currency=Currency.CRC,kind:String="CASH",product:String=id) = execute(F05Command.CreateAccount("create:$id",id,product,"Account $id",currency,kind,amount,"2026-01-01"))
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Invalid command must fail") } catch (_:DomainFailure) {} }
+ @Test fun hiddenAccountKeepsItsBalanceAndExcludesItFromCashProjection(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   val today = java.time.LocalDate.now(BusinessTime.zone)
+   ledger.cash("visible", 1_000L)
+   ledger.execute(F05Command.CreateAccount("hidden", "hidden", "restricted", "Restricted",
+    Currency.CRC, "CASH", 5_000L, "2026-01-01", hiddenFromSummary = true))
+   val hidden = ledger.snapshot().accounts.single { it.id == "hidden" }
+   assertTrue(hidden.hiddenFromSummary)
+   assertEquals(5_000L, hidden.balanceMinor)
+   val projection = F08Repository(db).snapshot(today.toString().take(7), today, Currency.CRC)
+   assertEquals(listOf("visible"), projection.accounts.map { it.id })
+   fails { ledger.execute(F05Command.FundReserve("first-fund", "hidden", "purpose", "Fund", 100L)) }
+   val goal = SavingGoal("goal", "Pension", "Savings", Currency.CRC, 400L, today.plusMonths(1).toString(), 1, 200L)
+   repo.commitments.execute(F07Command.SaveGoal("goal-create", goal))
+   ledger.execute(F05Command.EditFund("goal-link", "saving-goal:goal",
+    ReserveFundDetails(goal.name, hidden.id, goal.group, goal.targetMinor, goal.targetDate, goal.priority, goal.monthlyMinor)))
+   repo.commitments.execute(F07Command.MoveSaving("goal-fund",
+    SavingEvent("goal-fund", SavingAction.CONTRIBUTE, goal.id, hidden.id, today.toString(), 200L)))
+   val linked = ledger.snapshot().accounts.single { it.id == hidden.id }
+   assertEquals(5_000L, linked.balanceMinor)
+   assertEquals(200L, linked.reservedMinor)
+   repo.restoreFixture(repo.exportFixture())
+   assertTrue(ledger.snapshot().accounts.single { it.id == "hidden" }.hiddenFromSummary)
+  } finally { db.close() }
+ }
+
  @Test fun bankProductRejectsDuplicateCurrencyAndMixedAccountKinds(): Unit = runBlocking {
   val db = database()
   try {

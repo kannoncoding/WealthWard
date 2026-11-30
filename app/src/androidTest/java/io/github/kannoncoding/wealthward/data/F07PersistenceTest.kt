@@ -34,6 +34,67 @@ class F07PersistenceTest {
         } catch (_: DomainFailure) { }
     }
 
+    @Test fun installmentShortfallsUpdateForecastWithoutPostingTheDifferenceAgain() = runBlocking {
+        for (decision in InstallmentShortfall.entries) {
+            inDatabase { db ->
+                val finance = FinanceRepository(db)
+                finance.cash("cash", 100_000)
+                val store = finance.commitments
+                val loan = Debt("loan", "Loan", "Fixed", Currency.CRC, DebtKind.PERSONAL_LOAN,
+                    27_000, "2027-01-01", "2027-01-31", 10_000, 3,
+                    annualRatePercent = "12", amortization = DebtAmortization.FIXED_MONTHLY)
+                store.execute(F07Command.CreateDebt("open", loan))
+                val payment = DebtPayment("payment", loan.id, "cash", "2027-01-31", "2027-01",
+                    8_230, 270, 0, scheduledExpectedMinor = 10_000, installmentShortfall = decision)
+                rejects { store.execute(F07Command.PayDebt("undecided", payment.copy(installmentShortfall = null))) }
+                rejects { store.execute(F07Command.PayDebt("stale", payment.copy(scheduledExpectedMinor = 9_000))) }
+                val command = F07Command.PayDebt("post", payment)
+                store.execute(command)
+                store.execute(command)
+
+                val saved = store.snapshot("2027-03")
+                val carry = decision == InstallmentShortfall.CARRY_FORWARD
+                assertEquals(payment, saved.debts.single().payments.single())
+                assertEquals(18_770L, saved.debts.single().principalMinor)
+                assertEquals(91_500L, finance.workspace.snapshot().accounts.single { it.id == "cash" }.balanceMinor)
+                assertEquals(listOf(0L, if (carry) 11_500L else 10_000L, if (carry) 7_533L else 9_048L),
+                    saved.installments.map { it.pendingMinor })
+
+                inDatabase { restored ->
+                    val copy = FinanceRepository(restored)
+                    copy.restoreFixture(finance.exportFixture())
+                    assertEquals(saved, copy.commitments.snapshot("2027-03"))
+                    copy.commitments.execute(F07Command.VoidDebtPayment("void", payment.id, "Correct receipt"))
+                    val reversed = copy.commitments.snapshot("2027-03")
+                    assertEquals(27_000L, reversed.debts.single().principalMinor)
+                    assertEquals(10_000L, reversed.installments.single { it.nominalMonth == "2027-02" }.pendingMinor)
+                }
+            }
+        }
+    }
+
+    @Test fun installmentExcessUsesTheDebtPolicyAndOneLedgerPayment() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("cash", 100_000)
+            val store = finance.commitments
+            val loan = Debt("loan", "Loan", "Fixed", Currency.CRC, DebtKind.PERSONAL_LOAN,
+                27_000, "2027-01-01", "2027-01-31", 10_000, 3,
+                annualRatePercent = "12", amortization = DebtAmortization.FIXED_MONTHLY,
+                extraPaymentPolicy = ExtraPaymentPolicy.REDUCE_TERM)
+            store.execute(F07Command.CreateDebt("open", loan))
+            val payment = DebtPayment("payment", loan.id, "cash", "2027-01-31", "2027-01",
+                19_730, 270, 0, scheduledExpectedMinor = 10_000)
+            store.execute(F07Command.PayDebt("post", payment))
+            val saved = store.snapshot("2027-03")
+            assertEquals(7_270L, saved.debts.single().principalMinor)
+            assertEquals(1, saved.debts.single().projectedRemainingMonths)
+            assertEquals("2027-02-28", saved.debts.single().projectedPayoffDate)
+            assertEquals(listOf(0L, 7_343L), saved.installments.map { it.pendingMinor })
+            assertEquals(80_000L, finance.workspace.snapshot().accounts.single { it.id == "cash" }.balanceMinor)
+        }
+    }
+
     @Test fun loanRevisionsPreserveOpeningHistoryAndBookedInstallmentsThroughRestore() = runBlocking {
         inDatabase { db ->
             val finance = FinanceRepository(db)

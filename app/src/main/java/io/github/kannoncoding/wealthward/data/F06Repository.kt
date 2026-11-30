@@ -12,7 +12,9 @@ class F06Repository(private val db:WealthDatabase) {
  private val ledger=F05Repository(db)
  val observe=dao.observeWorkspace().map { snapshot() }
  suspend fun snapshot(month:String=YearMonth.now(BusinessTime.zone).toString()):F06Snapshot=db.withTransaction {
-  val state=load(); val p=planning(state); val ops=ledger.snapshot().operations
+  val state=load(); val p=planning(state); val financial=ledger.snapshot(); val ops=financial.operations
+  val hiddenIds=financial.accounts.filter { it.hiddenFromSummary }.map { it.id }.toSet()
+  val visibleOps=ops.filter { it.accountId !in hiddenIds }
   val occurrences=p.rows("occurrences").filter { !it.optBoolean("suppressed") }.map { occurrence(p,it,ops) } + commitmentInstallments(state,month)
   val plans=p.rows("plans").map(::plan)
   val latest=plans.filter { it.month==month }.maxByOrNull { it.version }
@@ -47,12 +49,12 @@ class F06Repository(private val db:WealthDatabase) {
      val oldRows=old.rows.filter { Triple(it.group,it.nature,it.currency)==key && it.accumulate }
      if(oldRows.isEmpty()) return 0
      val carry=unused(YearMonth.parse(previous).minusMonths(1).toString(),depth+1)
-     return maxOf(0,Math.subtractExact(Math.addExact(checkedSum(oldRows.map { it.minor }),carry),variableActual(ops.filter { it.id !in externalSavingIds },occurrences,previous,key,budgetCategoryMatcher(oldRows,old.rows,key.third),classifiedProjects=classifiedProjects)))
+     return maxOf(0,Math.subtractExact(Math.addExact(checkedSum(oldRows.map { it.minor }),carry),variableActual(visibleOps.filter { it.id !in externalSavingIds },occurrences,previous,key,budgetCategoryMatcher(oldRows,old.rows,key.third),classifiedProjects=classifiedProjects)))
     }
     budget=Math.addExact(budget,unused(YearMonth.parse(month).minusMonths(1).toString(),0))
    }
-   val actual=if(plannedSavings!=null) 0L else if(key.second in setOf(PlanNature.VARIABLE_NEED,PlanNature.FREE)) variableActual(ops.filter { it.id !in externalSavingIds },occurrences,month,key,categoryMatches,cashOnly=true,classifiedProjects=classifiedProjects) else checkedSum(occurrences.filter { Triple(it.group,it.nature,it.currency)==key }.map { ownShareOfPayment(cashActual(it.paymentIds,ops,month,key.third), it.confirmedMinor ?: it.expectedMinor, it.paymentTotalMinor) })
-   val consumed=if(plannedSavings!=null) plannedSavings.second else if(key.second in setOf(PlanNature.VARIABLE_NEED,PlanNature.FREE)) variableActual(ops.filter { it.id !in externalSavingIds },occurrences,month,key,categoryMatches,classifiedProjects=classifiedProjects) else checkedSum(occurrenceGroups[key].orEmpty().map { it.paidMinor })
+   val actual=if(plannedSavings!=null) 0L else if(key.second in setOf(PlanNature.VARIABLE_NEED,PlanNature.FREE)) variableActual(visibleOps.filter { it.id !in externalSavingIds },occurrences,month,key,categoryMatches,cashOnly=true,classifiedProjects=classifiedProjects) else checkedSum(occurrences.filter { Triple(it.group,it.nature,it.currency)==key }.map { ownShareOfPayment(cashActual(it.paymentIds,ops,month,key.third), it.confirmedMinor ?: it.expectedMinor, it.paymentTotalMinor) })
+   val consumed=if(plannedSavings!=null) plannedSavings.second else if(key.second in setOf(PlanNature.VARIABLE_NEED,PlanNature.FREE)) variableActual(visibleOps.filter { it.id !in externalSavingIds },occurrences,month,key,categoryMatches,classifiedProjects=classifiedProjects) else checkedSum(occurrenceGroups[key].orEmpty().map { it.paidMinor })
    val supplementaryActual=external[key] ?: extras[key] ?: 0L
    val projectPayments=projectGroups[key].orEmpty()
    val projectCash=cashActual(projectPayments,ops,month,key.third)
@@ -67,7 +69,7 @@ class F06Repository(private val db:WealthDatabase) {
   val feeParents=ops.filter { it.feeMinor>0 }.map { it.id }.toSet()
   val reversals=ops.filter { it.type=="REVERSAL" && (it.originalId in eligible || it.originalId in feeParents) }.map { it.id }.toSet()
   val tx=dao.transactions().filter { it.confirmed && it.businessDate.startsWith(month) && (it.id in eligible || it.id in reversals) }.map { it.id }.toSet()
-  val cash=dao.accounts().filter { it.kind=="CASH" }.map { it.id }.toSet()
+  val cash=financial.accounts.filter { it.kind=="CASH" && !it.hiddenFromSummary }.map { it.id }.toSet()
   val post=dao.postings()
   val accountedFeeReversals=mutableSetOf<String>()
   val targetBase=post.filter { it.transactionId in tx && it.accountId in cash }.groupBy { Currency.valueOf(it.currency) }.mapValues { entry ->
@@ -136,14 +138,14 @@ class F06Repository(private val db:WealthDatabase) {
  private val currencyCache=mutableMapOf<String,String>()
  private suspend fun load():JSONObject { currencyCache.clear(); dao.accounts().forEach { currencyCache[it.id]=it.currency }; return JSONObject(dao.workspaceState()?.payload ?: F05Repository.EMPTY_STATE) }
  private fun planning(state:JSONObject):JSONObject { if(!state.has("f06")) state.put("f06",empty()); return state.getJSONObject("f06") }
- suspend fun confirmSalary(occurrenceId: String, accountId: String, shownMinor: Long) = db.withTransaction {
+ suspend fun confirmSalary(occurrenceId: String, accountId: String, shownMinor: Long, receivedMinor: Long = shownMinor) = db.withTransaction {
   val p = planning(load())
   val salary = occurrence(p, findOccurrence(p, occurrenceId), ledger.snapshot().operations)
   val received = LocalDate.now(BusinessTime.zone)
   if (salary.templateId != "salary" || LocalDate.parse(salary.dueDate) > received) fail("Salary is not due")
   if (salary.paymentPendingMinor == 0L) return@withTransaction
   if (salary.suggestedAccountId != accountId || salary.paymentPendingMinor != shownMinor) fail("Salary details changed")
-  execute(F06Command.Pay("salary-receipt:$occurrenceId:${salary.paymentIds.size}", occurrenceId, accountId, shownMinor, received.toString()))
+  execute(F06Command.Pay("salary-receipt:$occurrenceId:${salary.paymentIds.size}", occurrenceId, accountId, receivedMinor, received.toString(), shownMinor))
   Unit
  }
  suspend fun execute(command:F06Command):String=db.withTransaction {
@@ -190,16 +192,8 @@ class F06Repository(private val db:WealthDatabase) {
     val row=findOccurrence(p,c.occurrenceId)
     val item=occurrence(p,row,ledger.snapshot().operations)
     if(c.minor<item.paymentTotalMinor-item.paymentPendingMinor) fail("Confirmed amount is below paid amount")
-    val template=occurrenceTemplate(p,row)
-    val history=row.optJSONArray("confirmedAmounts") ?: JSONArray().also { amounts ->
-     if (item.confirmedMinor != null) amounts.put(item.paymentTotalMinor)
-     row.put("confirmedAmounts",amounts)
-    }
-    if (history.length() == 0 || history.getLong(history.length() - 1) != c.minor) history.put(c.minor)
-    if(template?.householdTotalMinor!=null) {
-     row.put("confirmedGrossMinor",c.minor)
-     row.put("confirmedMinor",PlanningMath.ownShare(c.minor,template.ownPercent,template.ownFixedMinor?.coerceAtMost(c.minor)))
-    } else row.put("confirmedMinor",c.minor)
+    confirmOccurrenceTotal(p,row,item,c.minor)
+    row.remove("actualConfirmedDate")
    }
    is F06Command.ConfirmPreviouslyDeducted -> {
     val row = findOccurrence(p,c.occurrenceId)
@@ -217,15 +211,31 @@ class F06Repository(private val db:WealthDatabase) {
     }
    }
    is F06Command.Pay -> {
-    positive(c.minor); val o=findOccurrence(p,c.occurrenceId); val v=occurrence(p,o,ledger.snapshot().operations); if(c.minor>v.paymentPendingMinor) fail("Payment exceeds outstanding amount"); val canUseCard = v.nature in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION)
+    positive(c.minor)
+    val v = occurrence(p,findOccurrence(p,c.occurrenceId),ledger.snapshot().operations)
+    val canUseCard = v.nature in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION)
+    val closingTotal = c.closingPendingMinor?.let { shownPending ->
+     if (shownPending <= 0 || v.paymentPendingMinor != shownPending) fail("Occurrence balance changed")
+     if (v.nature == PlanNature.INCOME && v.suggestedAccountId != null && c.accountId != v.suggestedAccountId)
+      fail("Choose the assigned receiving account")
+     checkedSum(listOf(v.paymentTotalMinor - v.paymentPendingMinor,c.minor))
+    }
+    if (closingTotal == null && c.minor > v.paymentPendingMinor) fail("Payment exceeds outstanding amount")
     account(c.accountId,v.currency,canUseCard)
     val paymentAccount = ledger.snapshot().accounts.first { it.id == c.accountId }
     val operationId=c.requestId+":ledger"
-    val category = occurrenceTemplate(p,o)?.category ?: v.name
+    val category = occurrenceTemplate(p,findOccurrence(p,c.occurrenceId))?.category ?: v.name
     val splits=if(paymentAccount.kind=="CASH" && v.purposeId!=null && v.nature!=PlanNature.INCOME && paymentAccount.reserves.any { it.purposeId==v.purposeId }) listOf(ExpenseSplit(category,c.minor,v.purposeId)) else emptyList()
     ledger.execute(F05Command.Record(operationId,c.accountId,when { v.nature==PlanNature.INCOME -> "INCOME"; paymentAccount.kind=="LIABILITY" -> "CREDIT_PURCHASE"; else -> "EXPENSE" },c.minor,c.date,v.name,category,splits=splits))
     // F05 has saved the shared document: reload before adding the link, never overwrite it with stale JSON.
-    state=load(); p=planning(state); findOccurrence(p,c.occurrenceId).getJSONArray("paymentIds").put(operationId)
+    state=load()
+    p=planning(state)
+    val row = findOccurrence(p,c.occurrenceId)
+    if (closingTotal != null) {
+     confirmOccurrenceTotal(p,row,v,closingTotal)
+     row.put("actualConfirmedDate", c.date)
+    }
+    row.getJSONArray("paymentIds").put(operationId)
    }
    is F06Command.LinkPayment -> { val o=findOccurrence(p,c.occurrenceId); val ops=ledger.snapshot().operations; val v=occurrence(p,o,ops); val op=ops.find { it.id==c.operationId } ?: fail("Unknown payment"); if(state.commitments().f07Rows("savingEvents").any { it.f07Text("operationId")==op.id } || state.commitments().f07Rows("projectPayments").any { it.getString("operationId")==op.id }) fail("This movement already belongs to a saving or project"); val a=dao.accounts().first { it.id==op.accountId }; if(op.voided || op.type !in (if(v.nature==PlanNature.INCOME) setOf("INCOME") else setOf("EXPENSE","CREDIT_PURCHASE")) || a.currency!=v.currency.name || descendants(p.rows("occurrences").flatMap { it.getJSONArray("paymentIds").strings() },ops).contains(op.id)) fail("Movement is not eligible or is already allocated"); if(net(op.id,ops)>v.paymentPendingMinor) fail("Movement exceeds pending amount"); o.getJSONArray("paymentIds").put(op.id) }
    is F06Command.ExtraordinaryIncome -> { YearMonth.parse(c.month); LocalDate.parse(c.dueDate); positive(c.expectedMinor); account(c.accountId,c.currency); val id="extra:"+c.id; if(p.rows("occurrences").any { it.getString("id")==id }) fail("Income already exists"); p.appendRow("occurrences",newOccurrence(id,c.id,1,c.month,0,c.name,"Income",PlanNature.INCOME,c.currency,c.dueDate,c.expectedMinor,c.accountId,null)) }
@@ -467,6 +477,10 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
   val revision = templates.find { it.id == templateId && it.version.toLong() == version }
   if (!o.isNull("confirmedGrossMinor") && (revision?.householdTotalMinor == null ||
    o.isNull("confirmedMinor") || integer(o,"confirmedGrossMinor") < integer(o,"confirmedMinor"))) fail("Invalid shared payment total")
+  if (!o.isNull("actualConfirmedDate")) {
+   LocalDate.parse(o.getString("actualConfirmedDate"))
+   if (o.isNull("confirmedMinor")) fail("Missing confirmed actual amount")
+  }
   val cap=paymentTotal(o, revision); if(netPaid>java.math.BigInteger.valueOf(cap)) fail("Linked payments exceed obligation")
   if (!o.isNull("confirmedAmounts")) {
    val values = o.getJSONArray("confirmedAmounts")
@@ -480,6 +494,19 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
  val r=p.getJSONObject("reminders"); if(r.get("enabled") !is Boolean) fail("Invalid reminder state"); if(integer(r,"daysBefore") !in -1..31 || (r.getInt("daysBefore") == -1 && reminderExtras(r).isNotEmpty()) || integer(r,"hour") !in 0..23 || reminderExtras(r).any { it !in 0..31 || it == r.getInt("daysBefore") } || reminderExtras(r).distinct().size != reminderExtras(r).size) fail("Invalid reminders")
 }
 
+
+private fun confirmOccurrenceTotal(plan: JSONObject, row: JSONObject, item: PlannedOccurrence, total: Long) {
+ val history = row.optJSONArray("confirmedAmounts") ?: JSONArray().also { amounts ->
+  if (item.confirmedMinor != null) amounts.put(item.paymentTotalMinor)
+  row.put("confirmedAmounts",amounts)
+ }
+ if (history.length() == 0 || history.getLong(history.length() - 1) != total) history.put(total)
+ val template = occurrenceTemplate(plan,row)
+ if (template?.householdTotalMinor != null) {
+  row.put("confirmedGrossMinor",total)
+  row.put("confirmedMinor",PlanningMath.ownShare(total,template.ownPercent,template.ownFixedMinor?.coerceAtMost(total)))
+ } else row.put("confirmedMinor",total)
+}
 
 internal fun previouslyDeductedPayments(row: JSONObject): List<JSONObject> =
  listOfNotNull(if (row.isNull("previouslyDeducted")) null else row.getJSONObject("previouslyDeducted")) +
@@ -536,6 +563,7 @@ internal fun canonicalPlanning(value:Any?):Any = when(value) {
      "installmentChargesMinor" -> field.get(value) == null
      else -> false
     }
+    is DebtPayment -> field.name in setOf("scheduledExpectedMinor", "installmentShortfall") && field.get(value) == null
     is SalaryVersion -> when (field.name) {
      "frequency" -> value.frequency == IncomeFrequency.MONTHLY
      "anchorDate" -> value.anchorDate == null
@@ -544,6 +572,7 @@ internal fun canonicalPlanning(value:Any?):Any = when(value) {
     is ReminderPreference -> field.name == "additionalDays" && value.additionalDays.isEmpty()
     is F07Command.RecordProjectPayment -> field.name == "reserveBalanceMinor" && value.reserveBalanceMinor == null
     is RecurringTemplate -> field.name == "category" && value.category == null
+    is F06Command.Pay -> field.name == "closingPendingMinor" && value.closingPendingMinor == null
     else -> false
    }
    if (!omit) put(field.name,canonicalPlanning(field.get(value)))

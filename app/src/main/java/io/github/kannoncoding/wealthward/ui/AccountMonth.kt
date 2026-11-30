@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import io.github.kannoncoding.wealthward.domain.AccountDetail
+import io.github.kannoncoding.wealthward.domain.F05Snapshot
 import io.github.kannoncoding.wealthward.domain.F06Snapshot
 import io.github.kannoncoding.wealthward.domain.F07Snapshot
 import io.github.kannoncoding.wealthward.domain.PlanNature
@@ -35,8 +36,13 @@ internal fun pendingOutsideReserves(account: AccountDetail, bills: List<PlannedO
 }
 
 @Composable
-internal fun AccountMonthlyBills(bills: List<PlannedOccurrence>, templates: List<RecurringTemplate>, open: (String, String) -> Unit) {
-    Text(localized("Gastos y apps del mes"), style = MaterialTheme.typography.titleLarge)
+internal fun AccountMonthlyBills(
+    bills: List<PlannedOccurrence>,
+    templates: List<RecurringTemplate>,
+    showTitle: Boolean = true,
+    open: (String, String) -> Unit,
+) {
+    if (showTitle) Text(localized("Gastos y apps del mes"), style = MaterialTheme.typography.titleLarge)
     if (bills.isEmpty()) Text(localized("No hay gastos ni apps ligados a esta cuenta este mes."))
     bills.forEachIndexed { index, bill ->
         if (index > 0) GoldClasp()
@@ -57,6 +63,45 @@ internal fun AccountMonthlyBills(bills: List<PlannedOccurrence>, templates: List
                 color = LocalPalette.current.balanceColor(if (pending) -1 else 1),
                 style = MaterialTheme.typography.labelLarge)
         }
+    }
+}
+
+@Composable
+internal fun AccountStatementHistory(
+    ledger: F05Snapshot,
+    plan: F07Snapshot,
+    account: AccountDetail,
+    open: (String, String) -> Unit,
+) {
+    Text(localized("Conciliaciones"), style = MaterialTheme.typography.titleLarge)
+    val reconciliations = ledger.reconciliations.filter { it.accountId == account.id }
+    if (reconciliations.isEmpty()) Text(localized("No hay conciliaciones para esta cuenta."))
+    reconciliations.forEachIndexed { index, comparison ->
+        if (index > 0) GoldClasp()
+        InfoCard(
+            localized("Corte {0} · {1}", comparison.cutDate, comparisonLabel(comparison.status)),
+            localized(
+                "{0}\nObservado {1}\nRegistrado {2}\nDiferencia {3}\n{4}",
+                comparisonLabel(comparison.balanceType), money(comparison.observedMinor, account.currency),
+                money(comparison.recordedMinor, account.currency), money(comparison.differenceMinor, account.currency),
+                comparison.reason,
+            ),
+            3,
+        )
+        if (!comparison.applied) {
+            Text(localized("Sin aplicar"))
+            Action(localized("Editar conciliación")) { open("editReconciliation", comparison.id) }
+            Action(localized("Eliminar conciliación")) { open("deleteReconciliation", comparison.id) }
+        } else Text(localized("Ajuste aplicado"))
+        if (comparison.balanceType == "BOOKED" && comparison.status == "DIFFERENCE") {
+            Action(localized("Resolver diferencia con ajuste explícito")) { open("resolve", comparison.id) }
+        }
+    }
+    GoldClasp()
+    if (account.kind == "LIABILITY") CreditStatementCards(plan, ledger, account.id, open)
+    else {
+        Text(localized("Estados de cuenta"), style = MaterialTheme.typography.titleLarge)
+        Text(localized("No hay estados de cuenta para esta cuenta."))
     }
 }
 

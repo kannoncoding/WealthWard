@@ -51,7 +51,7 @@ class F05Repository(private val db: WealthDatabase) {
    val reserved = exact(funded.fold(BigInteger.ZERO) { n,r -> n.add(BigInteger.valueOf(r.minor)) })
    val held = exact(holds.filter { it.accountId == a.id && it.status == "PENDING" }.fold(BigInteger.ZERO) { n,h -> n.add(BigInteger.valueOf(h.minor)) })
    AccountDetail(a.id,m.getString("productId"),a.name,Currency.valueOf(a.currency),a.kind,m.text("openingDate"),m.getBoolean("archived"),balance,reserved,sub(balance,reserved),held,funded,recs.asReversed().filter { it.accountId == a.id }.maxByOrNull { it.cutDate },a.creditLimitMinor,a.openingMinor,
-    m.text("cashSubtype")?.let(CashAccountSubtype::valueOf),m.text("customTypeName"))
+    m.text("cashSubtype")?.let(CashAccountSubtype::valueOf),m.text("customTypeName"),m.optBoolean("hiddenFromSummary"))
   }
   return F05Snapshot(accounts,operations,holds,recs,state.list("audit").map { AuditDetail(it.getString("requestId"),it.getString("action"),it.getString("subjectId"),it.getString("reason")) },state.categoryCatalog(),state.reserveFunds(reserves))
  }
@@ -84,6 +84,7 @@ class F05Repository(private val db: WealthDatabase) {
   }
   val subjectId = when(command) {
    is F05Command.EditAccount -> command.accountId
+   is F05Command.RenameCategory -> command.categoryId
    is F05Command.EditFund -> command.fundId
    is F05Command.ArchiveFund -> command.fundId
    is F05Command.EditReconciliation -> command.reconciliationId
@@ -162,6 +163,7 @@ class F05Repository(private val db: WealthDatabase) {
   dao.updateAccount(previous.copy(name = c.name.trim(), currency = c.currency.name, kind = kind,
    openingMinor = updatedOpening, creditLimitMinor = c.creditLimitMinor))
   if (state.find("accounts", previous.id) == null) state.appendRow("accounts", metadata)
+  c.hiddenFromSummary?.let { metadata.put("hiddenFromSummary", it) }
   val previousSubtype = metadata.text("cashSubtype")
   val previousCustomTypeName = metadata.text("customTypeName")
   metadata.put("openingDate", c.openingDate ?: JSONObject.NULL).put("productId", updatedProduct)
@@ -200,8 +202,10 @@ class F05Repository(private val db: WealthDatabase) {
     dao.insertAccount(AccountEntity(c.id,c.name,c.currency.name,c.kind,c.openingMinor,c.creditLimitMinor))
     val metadata = obj("id" to c.id,"productId" to c.productId,"openingDate" to c.openingDate,"archived" to false)
     metadata.put("cashSubtype", c.cashSubtype?.name).put("customTypeName", customTypeName)
-    state.appendRow("accounts",metadata)
+    metadata.put("hiddenFromSummary", c.hiddenFromSummary)
+   state.appendRow("accounts",metadata)
    }
+   is F05Command.RenameCategory -> state.renameCategory(c.categoryId, c.name)
    is F05Command.RenameAccount -> {
     val a=account(c.accountId,state,false); if(c.name.isBlank()) invalid("Account name is required")
     dao.renameAccount(a.id,c.name)
@@ -440,6 +444,8 @@ class F05Repository(private val db: WealthDatabase) {
   } else if(c.creditAllocations.isNotEmpty()) invalid("Purchase allocations are only valid for credit payments")
   c.purposeId?.let {
    if(a.currency!=b.currency || b.kind!="CASH") invalid("Reserve movement requires same-currency cash transfer")
+   if (meta(state,b).optBoolean("hiddenFromSummary") && state.reserveFunds().find { fund -> fund.id == it }?.preferredAccountId != b.id)
+    invalid("Vinculá el fondo a esta cuenta oculta antes de aportar.")
    val r=reserve(state,a.id,it) ?: invalid("Unknown funded purpose")
    if(r.getLong("minor")<sent) invalid("Insufficient purpose reserve")
    r.put("minor",sub(r.getLong("minor"),sent)); changeReserve(state,b.id,it,r.getString("name"),received)
@@ -461,6 +467,8 @@ class F05Repository(private val db: WealthDatabase) {
   val fund = state.reserveFunds().find { it.id == p }
   if (fund?.currency?.name?.let { it != account.currency } == true) invalid("Choose an eligible fund account")
   val detail=snapshot(state).accounts.first { it.id==a }
+  if (delta > 0 && detail.hiddenFromSummary && fund?.preferredAccountId != a)
+   invalid("Vinculá el fondo a esta cuenta oculta antes de aportar.")
   if(delta>0 && !reallocated && detail.unassignedMinor<delta) invalid("Insufficient unassigned money for a new reserve")
   val current=reserve(state,a,p)?.getLong("minor") ?: 0
   if(add(current,delta)<0) invalid("Cannot release more than the funded reserve")
@@ -631,6 +639,7 @@ class F05Repository(private val db: WealthDatabase) {
     val account = accountMap[m.getString("id")] ?: fail()
     val productId = m.getString("productId")
     if (productId.isBlank()) fail()
+    if (m.has("hiddenFromSummary") && m.get("hiddenFromSummary") !is Boolean) fail()
     val subtype = if (m.isNull("cashSubtype")) null else
      CashAccountSubtype.entries.find { it.name == m.get("cashSubtype") } ?: fail()
     val customTypeName = if (m.isNull("customTypeName")) null else m.get("customTypeName") as? String ?: fail()
@@ -784,6 +793,7 @@ internal fun canonicalLedgerCommand(value: Any?): Any = when(value) {
      "previouslyDeducted" -> if (fieldValue == true) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "confirmedReserveUses" -> if ((fieldValue as List<*>).isNotEmpty()) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "creditAllocations" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
+     "hiddenFromSummary" -> if (fieldValue != null && (value is F05Command.EditAccount || fieldValue == true)) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "cashSubtype", "customTypeName" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      else -> put(field.name, canonicalLedgerCommand(fieldValue))
     }

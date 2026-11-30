@@ -56,7 +56,7 @@ internal fun MovementActions(open: (String, String) -> Unit) {
 
 @Composable
 internal fun AccountActions(actions: List<CompactAction>) {
-    CompactActionGrid(actions)
+    ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.ink, Int.MAX_VALUE)
 }
 
 @Composable

@@ -15,6 +15,33 @@ import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class CategoryCatalogTest {
+ @Test fun renameUpdatesHistoricalReferencesAndKeepsBalancesThroughRestore(): Unit = runBlocking {
+  val context = ApplicationProvider.getApplicationContext<Context>()
+  val db = Room.inMemoryDatabaseBuilder(context, WealthDatabase::class.java).build()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   val month = "2026-01"
+   ledger.execute(F05Command.CreateAccount("cash", "a", "a", "Cash", Currency.CRC, "CASH", 10_000, "$month-01"))
+   ledger.execute(F05Command.Record("expense", "a", "EXPENSE", 700, "$month-02", "Store", "Food",
+    splits = listOf(ExpenseSplit("FOOD", 700))))
+   repo.planning.execute(F06Command.SavePlan("budget", PeriodPlan(month, 1, listOf(
+    PlanRow("food", "food", "Needs", PlanNature.VARIABLE_NEED, 2_000, Currency.CRC)
+   ))))
+   val id = ledger.snapshot().categories.single().id
+   val rename = F05Command.RenameCategory("rename", id, "Groceries")
+   ledger.execute(rename)
+   ledger.execute(rename)
+   val snapshot = ledger.snapshot()
+   assertEquals(listOf("Groceries"), snapshot.categories.map { it.name })
+   assertEquals("Groceries", snapshot.operations.single().splits.single().category)
+   assertEquals(9_300L, snapshot.accounts.single().balanceMinor)
+   assertEquals(700L, repo.planning.snapshot(month).comparisons.single().consumptionMinor)
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(snapshot, ledger.snapshot())
+  } finally { db.close() }
+ }
+
  @Test fun legacyBudgetAliasesDoNotShareSpendingBetweenGroups(): Unit = runBlocking {
   val context = ApplicationProvider.getApplicationContext<Context>()
   val db = Room.inMemoryDatabaseBuilder(context, WealthDatabase::class.java).build()

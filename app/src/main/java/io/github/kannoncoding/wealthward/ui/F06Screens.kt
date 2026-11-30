@@ -91,6 +91,7 @@ private val configSections get() = linkedMapOf(
  "f06reminders" to localized("Recordatorios - Preferencias y Permisos"),
  "sectionBackup" to localized("Respaldo y exportar"),
  "sectionAppearance" to localized("Configuración"),
+ "sectionCategories" to localized("Editar Categorías"),
 )
 internal fun configurationTitle(screen: String) =
  if (screen == "sectionLanguage") "Idioma / Language" else (financeSections[screen] ?: configSections[screen]).orEmpty()
@@ -197,6 +198,14 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
   "sectionDebt" -> {
    TermDebtCards(commitments, ledger, open) { debtId ->
     PendingPayments(commitments.installments.filter { it.templateId == "term-debt:$debtId" }, open)
+   }
+  }
+  "sectionCategories" -> {
+   if (ledger.categories.isEmpty()) Text(localized("Aún no hay categorías."))
+   ledger.categories.sortedBy { categoryKey(it.name) }.forEach { category ->
+    RecordCard(category.name, "", listOf(recordAction(localized("Editar"), category.name) {
+     open("editCategory", category.id)
+    }))
    }
   }
   "sectionBackup" -> F10Configuration { open(it, "") }
@@ -334,7 +343,7 @@ private fun occurrenceActions(
    if(recurrence=="ANNUAL") f.text("contribution",localized("Aporte mensual previsto"),decimal(old?.monthlyContributionMinor ?: 0),true)
    val household=f.check("household",localized("Es un gasto compartido del hogar"),old?.householdTotalMinor!=null)
    var share="FIXED"
-   if(household) { f.text("total",localized("Total del hogar"),old?.householdTotalMinor?.let(::decimal).orEmpty(),true); share=f.choice("share",localized("Cómo calcular mi parte"),listOf("FIXED" to localized("Monto/Importe fijo propio"),"PERCENT" to localized("Porcentaje propio")),if(old?.ownPercent!=null) "PERCENT" else "FIXED"); if(share=="PERCENT") f.text("percent",localized("Mi porcentaje (0–100)"),old?.ownPercent ?: "50",true) else f.text("own",localized("Mi Monto/Importe fijo"),old?.ownFixedMinor?.let(::decimal).orEmpty(),true); Text(localized("Solo tu parte se presupuesta y paga. Porcentajes se redondean HALF_UP al centavo.")) }
+   if(household) { f.text("total",localized("Total del hogar"),old?.householdTotalMinor?.let(::decimal).orEmpty(),true); share=f.choice("share",localized("Cómo calcular mi parte"),listOf("FIXED" to localized("Monto/Importe fijo propio"),"PERCENT" to localized("Porcentaje propio")),if(old?.ownPercent!=null) "PERCENT" else "FIXED"); if(share=="PERCENT") f.text("percent",localized("Mi porcentaje (0–100)"),old?.ownPercent ?: "50",true) else f.text("own",localized("Mi Monto/Importe fijo"),old?.ownFixedMinor?.let(::decimal).orEmpty(),true); Text(localized("Tu parte se usa en el presupuesto. Registrá el pago por el total del hogar.")) }
    val paused=f.check("paused",localized("Pausar desde la vigencia elegida"),old?.paused ?: false)
    val cancelled=f.check("cancelled",localized("Cancelar desde la vigencia elegida"),old?.cancelled ?: false)
    f.text("reason",localized("Motivo de esta revisión"))
@@ -360,16 +369,35 @@ private fun occurrenceActions(
     }
     else -> {
      val canUseCard = action=="f06pay" && occurrence.nature in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION)
+     val receipt = action == "f06pay" && occurrence.nature == PlanNature.INCOME
+     val assigned = occurrence.suggestedAccountId.takeIf { receipt }
      val eligible = if (canUseCard) ledger.accounts.filter { !it.archived } else cash
-     val account=f.account("account",if (canUseCard) localized("Cuenta o tarjeta usada") else if(action=="f06fund") localized("Cuenta de financiación") else localized("Cuenta del movimiento real"),eligible.filter { it.currency==occurrence.currency },occurrence.suggestedAccountId.orEmpty())
+     val accounts = eligible.filter { it.currency == occurrence.currency && (assigned == null || it.id == assigned) }
+     val account = f.account("account",if (canUseCard) localized("Cuenta o tarjeta usada") else if(action=="f06fund") localized("Cuenta de financiación") else localized("Cuenta del movimiento real"),accounts,occurrence.suggestedAccountId.orEmpty())
      val alreadyDeducted = canUseCard && occurrence.paymentPendingMinor > 0 && f.check("alreadyDeducted", localized("Este pago ya se había descontado de la cuenta seleccionada"))
+     val partial = canUseCard && !alreadyDeducted && f.check("partial",localized("Registrar abono parcial"))
+     if (action == "f06pay" && !alreadyDeducted && (canUseCard || receipt)) {
+      Text(localized("Importe estimado {0}", money(occurrence.expectedMinor, occurrence.currency)))
+      if (occurrence.shared) Text(localized("Importe total pendiente del hogar {0}", money(occurrence.paymentPendingMinor, occurrence.currency)))
+      if (!partial) Text(localized(if (receipt) "El importe recibido liquida este ingreso programado." else "El importe pagado liquida esta obligación."))
+     }
      if (!alreadyDeducted && eligible.any { it.id == account && it.kind == "LIABILITY" }) Text(localized("Se registra el cargo en la tarjeta. Pagá la tarjeta por separado desde tu cuenta de débito."))
      if (alreadyDeducted) Text(localized("Monto/Importe a descontar: 0. Se marcará como pagado sin cambiar el saldo."))
-     else f.text("amount",if(action=="f06fund") localized("Monto/Importe a reservar") else localized("Monto/Importe real recibido o pagado"),decimal(if (action == "f06pay") occurrence.paymentPendingMinor else occurrence.pendingMinor),true)
+     else f.text("amount",if(action=="f06fund") localized("Monto/Importe a reservar") else if (occurrence.shared) localized("Importe total del hogar pagado") else localized("Monto/Importe real recibido o pagado"),decimal(if (action == "f06pay") occurrence.paymentPendingMinor else occurrence.pendingMinor),true)
      if(action!="f06fund") f.calendar("date",localized("Fecha real del movimiento"),today())
-     val confirmed=f.check("confirmed",if(action=="f06fund") localized("Confirmo asignar dinero existente a la reserva") else localized("Confirmo que este movimiento realmente ocurrió"))
-     if (!alreadyDeducted) Text(if(action=="f06fund") localized("Financiar reserva protege dinero existente y no paga la obligación. Puedes liberarlo desde Metas.") else localized("Puedes registrar una parte. El pendiente se reduce con este único movimiento vinculado."))
-     command={ require(confirmed) { localized("Confirma el movimiento real antes de guardar.") }; if(action=="f06fund") F06Command.FundAnnual(draft.request(),subject,account,f.amount()) else if (alreadyDeducted) F06Command.ConfirmPreviouslyDeducted(draft.request(),subject,account,f.date()) else F06Command.Pay(draft.request(),subject,account,f.amount(),f.date()) }
+     val confirmed = action != "f06fund" || f.check("confirmed", localized("Confirmo asignar dinero existente a la reserva"))
+     if (action == "f06fund") Text(localized("Financiar reserva protege dinero existente y no paga la obligación. Puedes liberarlo desde Metas."))
+     command = {
+      require(confirmed) { localized("Confirmá la asignación a la reserva.") }
+      when {
+       action == "f06fund" -> F06Command.FundAnnual(draft.request(),subject,account,f.amount())
+       alreadyDeducted -> F06Command.ConfirmPreviouslyDeducted(draft.request(),subject,account,f.date())
+       else -> {
+        val closingPending = occurrence.paymentPendingMinor.takeIf { receipt || canUseCard && !partial }
+        F06Command.Pay(draft.request(),subject,account,f.amount(),f.date(),closingPending)
+       }
+      }
+     }
     }
    }
   }
@@ -553,6 +581,11 @@ private fun OccurrenceHistory(item: PlannedOccurrence, plan: F06Snapshot, ledger
         if (it.reason.isNotBlank()) Text(it.reason)
     }
     item.confirmedAmounts.forEach { Text(localized("Importe confirmado {0}", money(it, item.currency))) }
+    item.confirmedMinor?.let { actual ->
+        val difference = Math.subtractExact(actual,item.expectedMinor)
+        val signedAmount = if (difference > 0) "+${decimal(difference)}" else decimal(difference)
+        Text(localized("Variación frente al estimado {0}", "${item.currency.name} $signedAmount"))
+    }
     if (item.financingMonth != item.nominalMonth) {
         Text(localized("Periodo de financiación: {0}", item.financingMonth))
     }

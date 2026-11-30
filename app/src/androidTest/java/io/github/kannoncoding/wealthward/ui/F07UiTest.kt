@@ -90,9 +90,6 @@ class F07UiTest {
   ui.selectCalendarDate("Fecha real del pago", "2027-02-15")
   text("Principal pagado", "40000")
   text("Intereses pagados", "10000")
-  click("Guardar")
-  ui.onNodeWithText("Confirma el pago real.").assertExists()
-  click("Confirmo que este pago realmente ocurrió")
   save()
 
   val result = runBlocking { repo.snapshot(month) }
@@ -102,6 +99,28 @@ class F07UiTest {
   val posted = runBlocking { ledger.snapshot() }
   assertEquals(25000000L, posted.accounts.single { it.id == "a" }.balanceMinor)
   assertEquals(1000000L, posted.operations.sumOf { it.expenseMinor })
+ }
+
+ @Test fun shortInstallmentRequiresAChoiceAndCarriesTheDifference() {
+  val loan = Debt("loan", "Crédito de prueba", "Deudas", Currency.CRC, DebtKind.PERSONAL_LOAN,
+   300_000, "2027-01-01", "2027-02-15", 100_000, 3, suggestedAccountId = "a")
+  val initial = runBlocking {
+   repo.execute(F07Command.CreateDebt("open-loan", loan))
+   repo.snapshot(month)
+  }
+  ui.runOnIdle { commitments.value = initial }
+  open("f07installment", "$month/${loan.id}")
+  ui.selectCalendarDate("Fecha real del pago", "2027-02-15")
+  text("Principal pagado", "850")
+  click("Guardar")
+  ui.onNodeWithText("Elige cómo manejar la diferencia de la cuota.").assertExists()
+  click("Elige una opción")
+  ui.onNodeWithText("Trasladar a próxima cuota").performClick()
+  save()
+  val saved = runBlocking { repo.snapshot("2027-03") }
+  assertEquals(InstallmentShortfall.CARRY_FORWARD, saved.debts.single().payments.single().installmentShortfall)
+  assertEquals(0L, saved.installments.single { it.nominalMonth == month }.pendingMinor)
+  assertEquals(115_000L, saved.installments.single { it.nominalMonth == "2027-03" }.pendingMinor)
  }
 
  @Test fun mortgageMaturityReopensWithTheExactDayAndCanBeChanged() {
@@ -194,7 +213,6 @@ class F07UiTest {
    ui.onNode(hasText("Cuenta de prueba · CRC") and hasAnyAncestor(isPopup())).performClick()
    ui.selectCalendarDate("Fecha real del pago", "2027-02-10")
    text("Importe pagado", "500")
-   click("Confirmo que este pago realmente ocurrió")
   }
   enterPayment()
   click("Usar la reserva del proyecto")

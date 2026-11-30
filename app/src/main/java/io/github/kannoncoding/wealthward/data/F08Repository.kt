@@ -30,7 +30,8 @@ class F08Repository(private val db: WealthDatabase) {
         val accountMeta = state.f07Rows("accounts").associateBy { it.getString("id") }
         val allAccounts = dao.accounts().associateBy { it.id }
         val accounts = allAccounts.values.filter { accountMeta[it.id]?.f07Text("openingDate")?.let(LocalDate::parse)?.let { date -> date <= cutoff } != false }
-        val cashIds = accounts.filter { it.kind == "CASH" }.map { it.id }.toSet()
+        val hiddenIds = accountMeta.filterValues { it.optBoolean("hiddenFromSummary") }.keys
+        val cashIds = accounts.filter { it.kind == "CASH" && it.id !in hiddenIds }.map { it.id }.toSet()
         val tx = dao.transactions().filter { it.confirmed && LocalDate.parse(it.businessDate) <= cutoff }.associateBy { it.id }
         val postings = dao.postings().filter { it.transactionId in tx }
         val postingByAccount = postings.groupBy { it.accountId }
@@ -69,7 +70,7 @@ class F08Repository(private val db: WealthDatabase) {
         val initial = plans.minByOrNull { it.version }
         if (plan == null) issues += "Falta un plan vigente para el periodo"
         val historical = cutoff < LocalDate.now(BusinessTime.zone)
-        val reserveRows = state.f07Rows("reserves")
+        val reserveRows = state.f07Rows("reserves").filter { it.getString("accountId") in cashIds }
         val usableReserves = if (historical && reserveRows.isNotEmpty()) {
             issues += "Las reservas históricas de este corte no se pueden reconstruir con el historial disponible"
             cashIssues += issues.last()
@@ -100,19 +101,22 @@ class F08Repository(private val db: WealthDatabase) {
         val atCut = JSONObject().put("f07", cutCommitments).put("audit", state.getJSONArray("audit"))
         val rawOccurrences = planState.f07Rows("occurrences").filter { !it.optBoolean("suppressed") }
         if (historical && rawOccurrences.any {
-            !it.isNull("confirmedMinor") || it.getString("financingMonth") != it.getString("nominalMonth")
+            (!it.isNull("confirmedMinor") && it.isNull("actualConfirmedDate")) || it.getString("financingMonth") != it.getString("nominalMonth")
         }) issues += "No consta la fecha de vigencia de algunas confirmaciones o cambios de financiación"
         rawOccurrences.forEach { row ->
             val ids = row.strings("paymentIds")
             val linked = completed(ids)
             linkedIds.addAll(linked.map { it.id })
-            val expected = if (historical) row.getLong("expectedMinor") else row.f07OptionalLong("confirmedMinor") ?: row.getLong("expectedMinor")
+            val scheduled = row.getLong("expectedMinor")
+            val confirmedDate = row.f07Text("actualConfirmedDate")?.let(LocalDate::parse)
+            val useEstimate = confirmedDate?.let { it > cutoff } ?: historical
+            val expected = if (useEstimate) scheduled else row.f07OptionalLong("confirmedMinor") ?: scheduled
             val priorAmount = previouslyDeductedPayments(row)
                 .filter { LocalDate.parse(it.getString("date")) <= cutoff }.sumMinor { it.getLong("minor") }
             val covered = linked.fold(priorAmount) { sum, op -> Math.addExact(sum, (if (op.type in setOf("EXPENSE", "CREDIT_PURCHASE")) op.expenseMinor else op.amountMinor) - refunds[op.id].orEmpty().sumMinor { it.amountMinor }) }
             groups += BudgetOccurrence(row.getString("id"), row.getString("name"), row.getString("group"),
                 PlanNature.valueOf(row.getString("nature")), Currency.valueOf(row.getString("currency")),
-                LocalDate.parse(row.getString("dueDate")), expected, (expected - ownShareOfPayment(covered, expected, paymentTotal(row, occurrenceTemplate(planState, row), historical))).coerceAtLeast(0),
+                LocalDate.parse(row.getString("dueDate")), scheduled, (expected - ownShareOfPayment(covered, expected, paymentTotal(row, occurrenceTemplate(planState, row), useEstimate))).coerceAtLeast(0),
                 row.f07Text("suggestedAccountId"), row.f07Text("purposeId"), linked.map { it.id }, row.getString("financingMonth"))
         }
         commitmentInstallments(atCut, month).forEach { entry ->
@@ -123,8 +127,10 @@ class F08Repository(private val db: WealthDatabase) {
         val externalSavingIds = cutCommitments.f07Rows("savingEvents").filter { it.getString("action") == SavingAction.EXTERNAL.name }
             .mapNotNull { it.f07Text("operationId") }
         linkedIds.addAll(completed(projectIds + externalSavingIds).map { it.id })
-        val fundedPeriod = groups.filter { it.month == month }
-        groups.filter { it.month < month && it.pending > 0 && it.nature != PlanNature.INCOME && it.date <= period.atEndOfMonth() }
+        val hiddenCards = hiddenIds.filter { allAccounts[it]?.kind == "LIABILITY" }.toSet()
+        val scheduledPeriod = groups.filter { it.month == month }
+        val fundedPeriod = scheduledPeriod.filter { it.accountId !in hiddenCards }
+        groups.filter { it.accountId !in hiddenCards && it.month < month && it.pending > 0 && it.nature != PlanNature.INCOME && it.date <= period.atEndOfMonth() }
             .forEach {
                 issues += "Pendiente de un periodo anterior sin reasignar: ${it.title}"
                 cashIssues += issues.last()
@@ -150,7 +156,7 @@ class F08Repository(private val db: WealthDatabase) {
             }
             if (money.minor > 0) events += ProjectionCashEvent(id, title, accountId, day, money.copy(minor = -money.minor), links = links, reserveUsedMinor = reserveUsed)
         }
-        fundedPeriod.filter { it.pending > 0 }.sortedBy { it.date }.forEach { item ->
+        fundedPeriod.filter { it.pending > 0 && (it.nature != PlanNature.INCOME || it.accountId !in hiddenIds) }.sortedBy { it.date }.forEach { item ->
             val links = listOf(ProjectionLink(ProjectionSource.OCCURRENCE, item.id)) + item.operationIds.map { ProjectionLink(ProjectionSource.MOVEMENT, it) }
             val amount = Money(item.pending, item.currency)
             if (item.nature == PlanNature.INCOME) {
@@ -162,15 +168,16 @@ class F08Repository(private val db: WealthDatabase) {
                 } else events += ProjectionCashEvent(item.id, item.title, item.accountId, item.date, amount, true, links)
             } else {
                 // A card can charge the bill, but it cannot fund a cash outflow.
-                val cashAccount = item.accountId?.takeIf { id -> accounts.any { it.id == id && it.kind == "CASH" } }
+                val cashAccount = item.accountId?.takeIf { id -> accounts.any { it.id == id && it.kind == "CASH" && id !in hiddenIds } }
                 addObligation(item.id, item.title, amount, cashAccount, item.date, item.purposeId, links)
             }
         }
         val credit = cutCommitments.f07Rows("statements").map { it.creditStatement() }
+            .filter { it.accountId !in hiddenIds }
             .filter { LocalDate.parse(it.cutoffDate) <= cutoff }.groupBy { it.accountId }
         val creditLinks = currentCommitments.f07Rows("statementPayments").groupBy { it.getString("statementId") }
         val coveredPurchases = mutableSetOf<String>()
-        val purchases = activeOps.filter { it.type == "CREDIT_PURCHASE" && !it.previouslyDeducted }.groupBy { it.accountId }
+        val purchases = activeOps.filter { it.type == "CREDIT_PURCHASE" && !it.previouslyDeducted && it.accountId !in hiddenIds }.groupBy { it.accountId }
         fun creditNet(id: String, original: Long) = (original - allocations[id].orEmpty().sumMinor { it.minor } -
             refunds[id].orEmpty().sumMinor { it.amountMinor }).coerceAtLeast(0)
         credit.forEach { (accountId, statements) ->
@@ -212,7 +219,7 @@ class F08Repository(private val db: WealthDatabase) {
                 Money(pending, currency(op.accountId)), op.fundingAccountId, null, op.fundingPurposeId,
                 listOf(ProjectionLink(ProjectionSource.MOVEMENT, op.id)))
         }
-        accounts.filter { it.kind == "LIABILITY" && it.openingMinor < 0 && "opening:${it.id}" !in coveredPurchases }.forEach { account ->
+        accounts.filter { it.kind == "LIABILITY" && it.id !in hiddenIds && it.openingMinor < 0 && "opening:${it.id}" !in coveredPurchases }.forEach { account ->
             val pending = creditNet("opening:${account.id}", Math.negateExact(account.openingMinor))
             if (pending > 0) issues += "Deuda inicial sin fecha o periodo de financiación: ${account.name}"
         }
@@ -238,7 +245,7 @@ class F08Repository(private val db: WealthDatabase) {
             ProjectionAccount(account.id, account.name, balance, holdByAccount[account.id].orEmpty().sumMinor { it.getLong("minor") },
                 protected, obligationReserves[account.id] ?: 0L)
         }
-        val unallocatedCreditHolds = holds.filter { it.getString("accountId") !in cashIds }
+        val unallocatedCreditHolds = holds.filter { it.getString("accountId") !in cashIds && it.getString("accountId") !in hiddenIds }
         if (unallocatedCreditHolds.isNotEmpty()) {
             issues += "Retenciones de tarjeta sin cobertura de presupuesto confirmada"
             cashIssues += issues.last()
@@ -247,7 +254,7 @@ class F08Repository(private val db: WealthDatabase) {
         val variableKinds = setOf(PlanNature.VARIABLE_NEED, PlanNature.FREE)
         val consumptionByMonth = mutableMapOf<Triple<String, Currency, String>, Long>()
         val consumptionLinks = mutableMapOf<Pair<Currency, String>, MutableSet<String>>()
-        activeOps.filter { it.type in setOf("EXPENSE", "CREDIT_PURCHASE", "REFUND") }.forEach { operation ->
+        activeOps.filter { it.accountId !in hiddenIds && it.type in setOf("EXPENSE", "CREDIT_PURCHASE", "REFUND") }.forEach { operation ->
             val original = if (operation.type == "REFUND") allOps[operation.originalId] ?: return@forEach else operation
             if (original.id in linkedIds) return@forEach
             val currency = currency(original.accountId)
@@ -297,6 +304,7 @@ class F08Repository(private val db: WealthDatabase) {
                 links = rows.map { ProjectionLink(ProjectionSource.PLAN, it.id) } + linkedOperations.map { ProjectionLink(ProjectionSource.MOVEMENT, it) })
         }
 
+        val goalFunds = state.reserveFunds().associateBy { it.id }
         val goals = cutCommitments.f07Rows("goals").map { it.savingGoal() }
         val savingRows = plan?.rows.orEmpty().filter { it.nature == PlanNature.SAVING }
         val plannedSaving = mutableListOf<Money>()
@@ -309,10 +317,17 @@ class F08Repository(private val db: WealthDatabase) {
             if (month >= YearMonth.now(BusinessTime.zone).toString() && state.fundIsArchived(savingPurpose(goal.id))) {
                 return@map Money(contribution, goal.currency)
             }
+            if (goalFunds[savingPurpose(goal.id)]?.preferredAccountId in hiddenIds) {
+                return@map Money(contribution, goal.currency)
+            }
             val goalPlan = savingRows.filter { matchesGoal(it, original) }
             val planned = if (goalPlan.isEmpty()) goal.monthlyMinor else goalPlan.sumMinor { it.minor }
             plannedSaving += Money(planned, goal.currency)
-            lines += ProjectionLine("goal:${goal.id}", goal.name, ProjectionComponent.SAVING, Money((planned - contribution).coerceAtLeast(0), goal.currency),
+            val reserved = if (historical) null else goalFunds[savingPurpose(goal.id)]?.balances?.sumMinor { it.minor }
+            val outstanding = (planned - contribution).coerceAtLeast(0).let {
+                if (reserved == null) it else minOf(it, (goal.targetMinor - reserved).coerceAtLeast(0))
+            }
+            lines += ProjectionLine("goal:${goal.id}", goal.name, ProjectionComponent.SAVING, Money(outstanding, goal.currency),
                 links = listOf(ProjectionLink(ProjectionSource.GOAL, goal.id)))
             Money(contribution, goal.currency)
         }
@@ -322,8 +337,9 @@ class F08Repository(private val db: WealthDatabase) {
                 links = listOf(ProjectionLink(ProjectionSource.PLAN, row.id)))
         }
         val dueKinds = setOf(PlanNature.INCOME, PlanNature.FIXED, PlanNature.SUBSCRIPTION, PlanNature.DEBT)
-        plan?.rows.orEmpty().filter { it.nature in dueKinds }.groupBy { Triple(it.group, it.nature, it.currency) }.forEach { (key, rows) ->
-            val scheduled = fundedPeriod.filter { Triple(it.group, it.nature, it.currency) == key }.sumMinor { it.expected }
+        plan?.rows.orEmpty().filter { it.nature in dueKinds && it.suggestedAccountId !in hiddenCards &&
+            (it.nature != PlanNature.INCOME || it.suggestedAccountId !in hiddenIds) }.groupBy { Triple(it.group, it.nature, it.currency) }.forEach { (key, rows) ->
+            val scheduled = scheduledPeriod.filter { Triple(it.group, it.nature, it.currency) == key }.sumMinor { it.expected }
             val undated = (rows.sumMinor { it.minor } - scheduled).coerceAtLeast(0)
             if (undated > 0) {
                 val component = if (key.second == PlanNature.INCOME) ProjectionComponent.INCOME else ProjectionComponent.OBLIGATION

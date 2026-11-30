@@ -73,7 +73,7 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
    appendLine(if (debt.estimatedOpeningPrincipal) localized("Apertura estimada {0} · {1}", debt.openingDate, opening)
     else localized("Apertura {0} · {1}", debt.openingDate, opening))
    debt.maturityDate?.let { appendLine(localized("Fecha de fin registrada {0}", it)) }
-   if (status.principalMinor == 0L) appendLine(localized("Deuda liquidada"))
+   if (status.principalMinor == 0L && status.projectedRemainingMonths == 0) appendLine(localized("Deuda liquidada"))
    else {
     appendLine(localized("Primera cuota {0} · cada {1} mes(es) · cuota inicial {2}", debt.firstDueDate, debt.intervalMonths, money(debt.installmentMinor, debt.currency)))
     appendLine(localized("Tasa anual {0} · {1}", debt.annualRatePercent?.let { "$it %" } ?: localized("Por confirmar"), extraPolicyName(debt.extraPaymentPolicy)))
@@ -101,7 +101,18 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
   status.payments.forEach { payment ->
    val account = ledger.accounts.find { it.id == payment.accountId }
    InfoCard("${payment.date} · ${if (payment.extra) localized("Abono extraordinario") else localized("Cuota {0}", payment.installmentMonth)}",
-    localized("{0}\nPrincipal {1}\nIntereses {2}\nCargos {3}\nTotal pagado {4}", account?.name.orEmpty(), money(payment.principalMinor, debt.currency), money(payment.interestMinor, debt.currency), money(payment.chargesMinor, debt.currency), money(payment.totalMinor, debt.currency)), 2)
+    buildString {
+     append(localized("{0}\nPrincipal {1}\nIntereses {2}\nCargos {3}\nTotal pagado {4}", account?.name.orEmpty(), money(payment.principalMinor, debt.currency), money(payment.interestMinor, debt.currency), money(payment.chargesMinor, debt.currency), money(payment.totalMinor, debt.currency)))
+     payment.scheduledExpectedMinor?.let {
+      append("\n").append(localized("Cuota estimada {0}", money(it, debt.currency)))
+      val resolution = when (payment.installmentShortfall) {
+       InstallmentShortfall.CARRY_FORWARD -> localized("Diferencia trasladada a próxima cuota: {0}", money(payment.shortfallMinor, debt.currency))
+       InstallmentShortfall.KEEP_IN_DEBT -> localized("Diferencia mantenida en saldo total de deuda: {0}", money(payment.shortfallMinor, debt.currency))
+       null -> if (payment.hasExcess) localized("Excedente {0}", money(payment.totalMinor - it, debt.currency)) else null
+      }
+      resolution?.let { append("\n").append(it) }
+     }
+    }, 2)
   }
   installments(debt.id)
  }
@@ -219,7 +230,9 @@ private fun reserveFundActions(fund: ReserveFund, ledger: F05Snapshot, open: (St
   Action(localized("Registrar corte de tarjeta")) { open("f07statement", accountId) }
   Action(localized("Vincular correo o comprobante")) { open("f07evidence", accountId) }
  }
- plan.statements.filter { it.statement.accountId == accountId }.forEach { status ->
+ val statements = plan.statements.filter { it.statement.accountId == accountId }
+ if (statements.isEmpty()) Text(localized("No hay estados de cuenta para esta cuenta."))
+ statements.forEach { status ->
   val statement = status.statement
   val holds = ledger.holds.filter { it.id in status.pendingHoldIds }
   InfoCard(localized("Corte {0}", statement.cutoffDate), localized("Vencimiento {0}\nSaldo de apertura registrado {1}\nSaldo informado al corte {2}\nPendiente de pago {3}\nCompras pendientes de contabilizar {4} {5}", statement.dueDate, money(status.openingMinor, account.currency), money(statement.statementMinor, account.currency), money(status.pendingMinor, account.currency), account.currency, total(holds.map { it.minor })), 3)

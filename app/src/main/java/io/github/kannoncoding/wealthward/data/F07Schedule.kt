@@ -27,6 +27,24 @@ internal fun JSONObject.debtEntries(debtId: String): List<DebtEntry> =
         f07Rows("checks").filter { it.getString("debtId") == debtId }.map { DebtEntry(it, verification = it.creditorBalance()) })
         .sortedBy { it.sequence }
 
+private fun debtCarries(debt: Debt, entries: List<DebtEntry>): Map<YearMonth, Long> {
+    val settled = entries.mapNotNull { entry ->
+        val payment = entry.payment?.takeIf { it.scheduledExpectedMinor != null } ?: return@mapNotNull null
+        YearMonth.parse(checkNotNull(payment.installmentMonth)) to entry.sequence
+    }.toMap()
+    return buildMap {
+        entries.forEach { entry ->
+            val payment = entry.payment?.takeIf { it.installmentShortfall == InstallmentShortfall.CARRY_FORWARD }
+                ?: return@forEach
+            val interval = debt.intervalMonths.toLong()
+            var next = YearMonth.parse(checkNotNull(payment.installmentMonth)).plusMonths(interval)
+            // A later installment settled before this decision cannot have included the carry.
+            while (settled[next]?.let { it < entry.sequence } == true) next = next.plusMonths(interval)
+            put(next, Math.addExact(getOrDefault(next, 0L), payment.shortfallMinor))
+        }
+    }
+}
+
 internal fun debtStatus(schedule: DebtSchedule, entries: List<DebtEntry>): DebtStatus {
     val debt = schedule.current.debt
     val active = entries.filterNot { it.voided }
@@ -34,20 +52,23 @@ internal fun debtStatus(schedule: DebtSchedule, entries: List<DebtEntry>): DebtS
     val latest = active.lastOrNull()
     val payment = active.mapNotNull { it.payment }.lastOrNull()
     val firstMonth = YearMonth.from(LocalDate.parse(debt.firstDueDate))
-    val pending = if (principal == 0L) emptyList() else {
+    val carries = debtCarries(debt, active)
+    val pending = if (principal == 0L && carries.isEmpty()) emptyList() else {
         val initialLast = firstMonth.plusMonths((debt.remainingMonths - 1L) * debt.intervalMonths)
-        val last = active.filter { it.sequence > schedule.current.afterSequence }.fold(initialLast) { end, entry ->
-            val extra = entry.payment?.takeIf { it.extra } ?: return@fold end
+        val last = active.fold(maxOf(initialLast, carries.keys.maxOrNull() ?: initialLast)) { end, entry ->
+            val extra = entry.payment ?: return@fold end
+            if (entry.sequence <= schedule.current.afterSequence || !(extra.extra || extra.hasExcess)) return@fold end
             val newTerm = extra.actualRemainingMonths ?: if (debt.extraPaymentPolicy == ExtraPaymentPolicy.REDUCE_TERM &&
                 debt.amortization == DebtAmortization.FIXED_MONTHLY) 1 else return@fold end
-            maxOf(end, YearMonth.from(entry.date).plusMonths(newTerm.toLong() * debt.intervalMonths))
+            val effectiveMonth = extra.installmentMonth?.let(YearMonth::parse) ?: YearMonth.from(entry.date)
+            maxOf(end, effectiveMonth.plusMonths(newTerm.toLong() * debt.intervalMonths))
         }
         debtInstallments(schedule, active, last, LocalDate.now(BusinessTime.zone)).filter { it.pendingMinor > 0 }
     }
     return DebtStatus(
         debt, principal, active.lastOrNull { it.verification != null }?.verification,
         principal > 0 && (latest?.verification == null || debt.amortization == DebtAmortization.MANUAL ||
-            (payment?.extra == true && debt.extraPaymentPolicy != ExtraPaymentPolicy.MANUAL &&
+            (payment?.let { it.extra || it.hasExcess } == true && debt.extraPaymentPolicy != ExtraPaymentPolicy.MANUAL &&
                 payment.actualNextInstallmentMinor == null && payment.actualRemainingMonths == null)),
         active.mapNotNull { it.payment },
         pending.firstOrNull()?.expectedMinor ?: 0L,
@@ -68,9 +89,10 @@ private fun debtTerms(debt: Debt, entries: List<DebtEntry>, month: YearMonth): D
     var changed = false
     val knownRate = debt.annualRatePercent.takeIf { debt.amortization == DebtAmortization.FIXED_MONTHLY }
     val charges = debt.installmentChargesMinor ?: 0
-    entries.filter { it.payment?.extra == true }.forEach { entry ->
+    entries.filter { it.payment?.let { payment -> payment.extra || payment.hasExcess } == true }.forEach { entry ->
         val payment = checkNotNull(entry.payment)
-        val elapsed = ChronoUnit.MONTHS.between(first, YearMonth.from(entry.date))
+        val effectiveMonth = payment.installmentMonth?.let(YearMonth::parse) ?: YearMonth.from(entry.date)
+        val elapsed = ChronoUnit.MONTHS.between(first, effectiveMonth)
         val nextOffset = if (elapsed < 0) 0L else elapsed / debt.intervalMonths + 1
         if (nextOffset > offset) return@forEach
         val remaining = (end - nextOffset).coerceAtLeast(1)
@@ -168,15 +190,22 @@ private fun debtInstallments(
     val firstDate = LocalDate.parse(current.firstDueDate)
     val first = YearMonth.from(firstDate)
     val paid = entries.filter { it.payment?.installmentMonth != null }.groupBy { YearMonth.parse(it.payment!!.installmentMonth!!) }
+    val carries = debtCarries(current, entries)
     val last = maxOf(until, paid.keys.maxOrNull() ?: until)
     val limit = ChronoUnit.MONTHS.between(first, last).coerceAtMost(1199)
+    var projectedPrincipal: Long? = null
+    var projectionAnchor: Long? = null
     return (0..limit step current.intervalMonths.toLong()).mapNotNull { index ->
         val nominal = first.plusMonths(index)
         val scheduleTerms = schedule.booked[nominal] ?: schedule.current
         val debt = scheduleTerms.debt
         val due = PlanningMath.due(nominal, firstDate.dayOfMonth)
         val paymentEntries = paid[nominal].orEmpty()
-        val beforeMonth = entries.filter { YearMonth.from(it.date) < nominal }
+        val beforeMonth = entries.filter { entry ->
+            val month = entry.payment?.takeIf { it.scheduledExpectedMinor != null }
+                ?.installmentMonth?.let(YearMonth::parse) ?: YearMonth.from(entry.date)
+            month < nominal
+        }
         val balance = beforeMonth.lastOrNull()?.resultingPrincipal ?: debt.openingMinor
         val applicableExtras = beforeMonth.filter {
             it.sequence > scheduleTerms.afterSequence && it.sequence <= scheduleTerms.throughSequence
@@ -184,9 +213,24 @@ private fun debtInstallments(
         val terms = debtTerms(debt, applicableExtras, nominal)
         val totalPaid = f07Sum(paymentEntries.map { it.payment!!.totalMinor })
         val closed = (entries.lastOrNull()?.resultingPrincipal ?: debt.openingMinor) == 0L
-        if (totalPaid == 0L && (terms.remainingMonths == 0 || balance == 0L || closed)) return@mapNotNull null
+        val carry = carries[nominal] ?: 0L
+        val resolvedPayment = paymentEntries.lastOrNull { it.payment?.scheduledExpectedMinor != null }?.payment
+        val forecast = debt.amortization == DebtAmortization.FIXED_MONTHLY && applicableExtras.any {
+            it.payment?.let { payment -> payment.installmentShortfall != null || payment.hasExcess } == true
+        }
+        val actualAnchor = beforeMonth.lastOrNull()?.sequence
+        // Restart with the recorded balance whenever later evidence replaces the estimate.
+        if (!forecast || projectedPrincipal == null || projectionAnchor != actualAnchor) {
+            projectedPrincipal = balance
+            projectionAnchor = actualAnchor
+        }
+        val forecastBalance = checkNotNull(projectedPrincipal)
+        if (totalPaid == 0L && carry == 0L && (terms.remainingMonths == 0 || forecastBalance == 0L || closed))
+            return@mapNotNull null
         val charges = debt.installmentChargesMinor ?: 0
-        val planned = when {
+        val base = when {
+            terms.remainingMonths == 0 -> 0L
+            forecast -> terms.installment
             terms.remainingMonths == 1 && !terms.changed && debt.finalInstallmentMinor != null -> debt.finalInstallmentMinor
             terms.remainingMonths == 1 && !terms.changed && debt.estimateTermFromBalance -> {
                 val rate = debt.annualRatePercent?.let(::normalizedDebtRate)
@@ -201,8 +245,19 @@ private fun debtInstallments(
             }
             else -> terms.installment
         }
-        val expected = if (closed) totalPaid else maxOf(planned, totalPaid)
-        val pending = expected - totalPaid
+        val planned = if (closed || forecastBalance == 0L) carry else if (forecast) {
+            val interest = monthlyInterest(forecastBalance, checkNotNull(debt.annualRatePercent))
+            val payoff = f07Sum(listOf(forecastBalance, interest, charges))
+            val estimate = if (terms.remainingMonths <= 1) maxOf(carry, payoff)
+                else maxOf(carry, minOf(payoff, Math.addExact(base, carry)))
+            if (totalPaid == 0L)
+                projectedPrincipal = forecastBalance - (estimate - interest - charges).coerceIn(0L, forecastBalance)
+            estimate
+        } else Math.addExact(base, carry)
+        val expected = if (resolvedPayment != null) {
+            Math.addExact(totalPaid - resolvedPayment.totalMinor, checkNotNull(resolvedPayment.scheduledExpectedMinor))
+        } else maxOf(planned, totalPaid)
+        val pending = if (resolvedPayment != null) 0L else expected - totalPaid
         PlannedOccurrence(
             "${debtAccount(debt.id)}:$nominal:0", debtAccount(debt.id), 1, nominal.toString(), 0,
             current.name, current.group, PlanNature.DEBT, current.currency, due.toString(), expected, null,

@@ -168,6 +168,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
    }
    f.text("opening", if (kind == "LIABILITY") localized("Deuda inicial confirmada") else localized("Saldo inicial confirmado"), "0.00", true, signed = true)
    f.calendar("date", localized("Fecha de apertura"), today())
+   val hidden = f.check("hiddenFromSummary", localized("Ocultar cuenta"))
    if (kind == "LIABILITY") f.text("limit", localized("Límite de crédito (no es efectivo)"), "0.00", true)
    command = {
     val id = draft.request()
@@ -180,7 +181,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     F05Command.CreateAccount(id, "account-$id", productId, f.required("name", localized("nombre")), Currency.valueOf(currency),
      if (kind == "PHYSICAL_CASH") "CASH" else kind, if (kind == "LIABILITY") -kotlin.math.abs(opening) else opening, f.date(),
      if (kind == "LIABILITY") f.amount("limit", localized("límite"), "0.00", true) else 0,
-     subtype, if (subtype == CashAccountSubtype.OTHER) f.required("customTypeName", localized("el nombre del tipo de cuenta")) else null)
+     subtype, if (subtype == CashAccountSubtype.OTHER) f.required("customTypeName", localized("el nombre del tipo de cuenta")) else null, hidden)
    }
   }
   "editAccount" -> {
@@ -189,6 +190,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     Text(localized("Cuenta no disponible."))
    } else {
     f.text("name", localized("Nombre de la cuenta"), current.name)
+    val hidden = f.check("hiddenFromSummary", localized("Ocultar cuenta"), current.hiddenFromSummary)
     val currentType = current.accountTypeChoice()
     val currentKind = if (currentType == "PHYSICAL_CASH") currentType else current.kind
     val type = f.choice("kind", localized("Tipo"), accountTypeChoices(), currentType)
@@ -222,9 +224,14 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
      val limit = if (kind == "LIABILITY") f.amount(limitKey, localized("límite"), limitDefault, allowZero = true) else 0L
      val customTypeName = if (subtype == CashAccountSubtype.OTHER) f.required("customTypeName", localized("el nombre del tipo de cuenta"), customTypeDefault) else null
      F05Command.EditAccount(draft.request(), subject, f.required("name", localized("nombre"), current.name), currency, kind,
-      openingDate, limit, rate, current.currency, current.balanceMinor, subtype, customTypeName)
+      openingDate, limit, rate, current.currency, current.balanceMinor, subtype, customTypeName, hidden)
     }
    }
+  }
+  "editCategory" -> {
+   val category = snapshot.categories.find { it.id == subject } ?: return
+   f.text("name", localized("Nombre de la categoría"), category.name)
+   command = { F05Command.RenameCategory(draft.request(), subject, f.required("name", localized("Nombre de la categoría"), category.name)) }
   }
   "rename" -> {
    Text(localized("{0} · {1}. La moneda y el tipo se conservan.", selectedAccount?.currency, selectedAccount?.accountTypeLabel()))
@@ -453,9 +460,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     Text(localized("La suma de las aplicaciones debe coincidir con el principal. Las reservas elegidas se consumen al confirmar el pago, una sola vez."))
    }
    if (action == "moveReserve") Text(localized("La reserva y el dinero se transfieren juntos; el destino conserva el mismo propósito. La comisión consume dinero sin asignar."))
-   val confirmed = f.check("confirmed", localized("Confirmo que la transferencia o pago ocurrió"))
    command = {
-    require(confirmed) { localized("Confirma que esta operación ocurrió.") }
     require(source.isNotBlank() && destination.isNotBlank()) { localized("Selecciona origen y destino elegibles de la moneda correcta.") }
     if (fx != null) {
      fx.command(source, destination)

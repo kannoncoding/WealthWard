@@ -39,7 +39,7 @@ internal class CrcPerUsdRate(private val rate: BigDecimal) {
 data class ExpenseSplit(val category: String, val minor: Long, val purposeId: String? = null)
 data class CreditPaymentAllocation(val purchaseId: String, val minor: Long, val purposeId: String? = null, val sourceMinor: Long? = null)
 enum class CashAccountSubtype { SAVINGS, PENSION, ASSOCIATION, OTHER }
-data class AccountDetail(val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingDate: String?, val archived: Boolean, val balanceMinor: Long, val reservedMinor: Long, val unassignedMinor: Long, val heldMinor: Long, val reserves: List<ReserveBalance>, val lastReconciliation: ReconciliationDetail?, val creditLimitMinor: Long = 0, val openingMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null)
+data class AccountDetail(val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingDate: String?, val archived: Boolean, val balanceMinor: Long, val reservedMinor: Long, val unassignedMinor: Long, val heldMinor: Long, val reserves: List<ReserveBalance>, val lastReconciliation: ReconciliationDetail?, val creditLimitMinor: Long = 0, val openingMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null, val hiddenFromSummary: Boolean = false)
 data class ReserveBalance(val accountId: String, val purposeId: String, val name: String, val minor: Long)
 data class ReserveEffect(val accountId: String, val purposeId: String, val minor: Long)
 
@@ -82,7 +82,8 @@ data class ImportRow(val rowId: String, val rawAccount: String, val rawContent: 
 data class ImportIssue(val rowId: String, val message: String)
 sealed interface F05Command {
  val requestId: String
- data class CreateAccount(override val requestId: String, val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingMinor: Long, val openingDate: String, val creditLimitMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null): F05Command
+ data class CreateAccount(override val requestId: String, val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingMinor: Long, val openingDate: String, val creditLimitMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null, val hiddenFromSummary: Boolean = false): F05Command
+ data class RenameCategory(override val requestId: String, val categoryId: String, val name: String): F05Command
  data class RenameAccount(override val requestId: String, val accountId: String, val name: String): F05Command
  data class EditAccount(
   override val requestId: String,
@@ -97,6 +98,7 @@ sealed interface F05Command {
   val expectedBalanceMinor: Long,
   val cashSubtype: CashAccountSubtype? = null,
   val customTypeName: String? = null,
+  val hiddenFromSummary: Boolean? = null,
  ): F05Command
  data class ArchiveAccount(override val requestId: String, val accountId: String, val archived: Boolean = true): F05Command
  data class Record(override val requestId: String, val accountId: String, val type: String, val amountMinor: Long, val date: String, val merchant: String, val category: String, val notes: String = "", val splits: List<ExpenseSplit> = emptyList(), val bookedDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val previouslyDeducted: Boolean = false, val confirmedReserveUses: List<ConfirmedReserveUse> = emptyList()): F05Command

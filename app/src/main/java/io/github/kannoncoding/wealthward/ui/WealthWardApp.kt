@@ -123,7 +123,28 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var formMonth by rememberSaveable { mutableStateOf(currentMonth) }
   var occurrenceMonth by rememberSaveable(currentMonth) { mutableStateOf(currentMonth) }
   var subject by rememberSaveable { mutableStateOf("") }
+  val installmentMonth = subject.substringBefore("/").takeIf { screen == "f07installment" && it > planningMonth }
+  var futureInstallment by remember(installmentMonth, subject) { mutableStateOf<PlannedOccurrence?>(null) }
+  LaunchedEffect(installmentMonth, subject, commitmentEvent) {
+   if (installmentMonth != null) {
+    futureInstallment = try {
+     commitments.installment(installmentMonth, subject.substringAfter("/"))
+    } catch (e: CancellationException) {
+     throw e
+    } catch (_: Exception) {
+     null
+    }
+   }
+  }
   var accountId by rememberSaveable { mutableStateOf("") }
+  val accountSection = screen == "sectionFinancialAccounts"
+  val accountDetail = accountSection && accountId.isNotEmpty()
+  val accountHistoryTitle = when (screen) {
+   "accountBills" -> localized("Gastos y apps del mes")
+   "accountMovements" -> localized("Movimientos del mes")
+   "accountStatements" -> localized("Conciliaciones y estados de cuenta")
+   else -> null
+  }
   var filter by rememberSaveable { mutableStateOf("") }
   var movementCategory by rememberSaveable { mutableStateOf("") }
   var accountMovementCategory by rememberSaveable(accountId) { mutableStateOf("") }
@@ -161,7 +182,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val drafts = remember(saved, draftScope) { Drafts(saved, draftPreferences).apply { this.scope = draftScope } }
   var confirmClear by remember(draftScope) { mutableStateOf(false) }
   var formRevision by remember(draftScope) { mutableIntStateOf(0) }
-  val hasDraftForm = screen.isNotEmpty() && !screen.startsWith("section") &&
+  val hasDraftForm = screen.isNotEmpty() && accountHistoryTitle == null && !screen.startsWith("section") &&
    !screen.startsWith("f10") && screen !in setOf("upcoming", "f08")
   val errorFocus = remember { FocusRequester() }
   val exportMessages = remember { SnackbarHostState() }
@@ -221,13 +242,22 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   dueSalary?.let { salary ->
    val eligible = snapshot.accounts.filter { !it.archived && it.kind == "CASH" && it.currency == salary.currency }
    val account = eligible.firstOrNull { it.id == salary.suggestedAccountId }
+   var receivedAmount by rememberSaveable(salary.id, salary.paymentPendingMinor) { mutableStateOf(decimal(salary.paymentPendingMinor)) }
    AlertDialog(
     onDismissRequest = { if (!salarySaving) { deferredSalaries = ArrayList(deferredSalaries + salary.id); salaryError = "" } },
     title = { Text(localized("Confirmación de salario")) },
     text = {
      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(localized("¿Recibiste este salario programado para el {0}?", salary.dueDate))
-      Text(money(salary.paymentPendingMinor, salary.currency), style = MaterialTheme.typography.titleLarge)
+      Text(localized("Importe estimado {0}", money(salary.expectedMinor, salary.currency)))
+      if (account != null) OutlinedTextField(
+       value = receivedAmount,
+       onValueChange = { receivedAmount = it },
+       enabled = !salarySaving,
+       label = { Text(localized("Importe recibido")) },
+       singleLine = true,
+       keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+      )
       if (account != null) Text(localized("En la cuenta: {0}", account.name))
       else if (eligible.isEmpty()) Text(localized("Crea una cuenta de recepción en {0}.", salary.currency))
       if (salaryError.isNotEmpty()) Text(salaryError, color = MaterialTheme.colorScheme.error)
@@ -245,7 +275,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       salaryError = ""
       scope.launch {
        try {
-        planning.confirmSalary(salary.id, account.id, salary.paymentPendingMinor)
+        val parsed = parseFxDecimal(receivedAmount)
+        require(parsed != null && parsed.scale() <= 2) { localized("Ingresa un importe positivo con hasta dos decimales.") }
+        val receivedMinor = parsed.movePointRight(2).longValueExact()
+        require(receivedMinor > 0) { localized("Ingresa un importe positivo con hasta dos decimales.") }
+        planning.confirmSalary(salary.id, account.id, salary.paymentPendingMinor, receivedMinor)
         loadedPlan = planning.snapshot(planningMonth)
        } catch (e: CancellationException) {
         throw e
@@ -324,7 +358,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding().padding(16.dp * uiSize.spacingScale), verticalArrangement = Arrangement.spacedBy(12.dp * uiSize.spacingScale)) {
      val summaryHome = screen.isEmpty() && selected == 0
      if (screen.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      CompactRecordAction(localized("Volver"), enabled = !busy) { back() }
+      CompactRecordAction(localized(if (accountDetail) "← Todos los productos" else "Volver"), enabled = !busy) { back() }
       if (hasDraftForm) CompactRecordAction(localized("Limpiar datos"), enabled = !busy) { confirmClear = true }
      }
      if (confirmClear) AlertDialog(
@@ -333,7 +367,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       confirmButton = { TextButton(onClick = { drafts.clear(); formRevision++; failure = ""; confirmClear = false }) { Text(localized("Limpiar datos")) } },
       dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(localized("Cancelar")) } },
      )
-     if (!summaryHome) Text(when {
+     if (!summaryHome && !accountDetail) Text(when {
+      accountHistoryTitle != null -> accountHistoryTitle
       screen.startsWith("section") -> configurationTitle(screen)
       screen.isEmpty() -> Tabs[selected.coerceAtMost(Tabs.lastIndex)]
       screen == "upcoming" -> localized("Pagos pendientes del mes")
@@ -349,12 +384,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      if (!summaryHome && (!ready || busy)) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = localized("Procesando") })
      if (!summaryHome && screen != "f10Summary" && failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error, modifier = Modifier.focusRequester(errorFocus).focusable().semantics { liveRegion = LiveRegionMode.Assertive })
      if (!summaryHome && screen != "f10Summary" && success.isNotEmpty()) Text(success, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-     if (!summaryHome && commitmentError.isNotEmpty() && (screen.startsWith("f07") || screen == "sectionFinancialSavings" || screen == "sectionDebt")) {
+     if (!summaryHome && commitmentError.isNotEmpty() && (screen.startsWith("f07") || screen == "sectionFinancialSavings" || screen == "sectionDebt" || accountDetail || screen == "accountStatements")) {
       Text(commitmentError, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
      }
-     val accountSection = screen == "sectionFinancialAccounts"
      val savingsSection = screen == "sectionFinancialSavings"
-     if (screen.isNotEmpty() && !accountSection && !savingsSection) key(formRevision) {
+     if (screen.isNotEmpty() && !accountSection && !savingsSection && accountHistoryTitle == null) key(formRevision) {
       if (screen == "upcoming") {
        MonthlySummary(currentMonth, currentDay, snapshot, plan, commitmentPlan, projection.result, showAllPayments = true, open = ::open)
       } else if (screen == "sectionAppearance") {
@@ -394,7 +428,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       } else if (screen.startsWith("f10")) {
        if (ready) F10Screen(screen, container.files, busy, { busy = it }, { failure = it }, { success = it })
       } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() })
-      else if(screen.startsWith("f07")) F07Form(screen,subject,formMonth,commitmentPlan,snapshot,drafts,busy,{ failure=it },::submitCommitment,{ back() })
+      else if(screen.startsWith("f07")) {
+       val formPlan = futureInstallment?.let { future ->
+        commitmentPlan.copy(installments = commitmentPlan.installments.filterNot { it.id == future.id } + future)
+       } ?: commitmentPlan
+       F07Form(screen,subject,formMonth,formPlan,snapshot,drafts,busy,{ failure=it },::submitCommitment,{ back() })
+      }
       else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) })
      } else when {
       screen.isEmpty() && selected == 0 -> MonthlySummary(currentMonth,currentDay,snapshot,plan,commitmentPlan,projection.result, open = ::open)
@@ -413,21 +452,36 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        if (movements.isNotEmpty() && snapshot.holds.isNotEmpty()) GoldClasp()
        HoldCards(snapshot, ::open)
       }
+      accountHistoryTitle != null -> {
+       snapshot.accounts.find { it.id == accountId }?.let { account ->
+        Text("${account.name} · ${account.currency}", style = MaterialTheme.typography.titleMedium)
+        when (screen) {
+         "accountBills" -> AccountMonthlyBills(monthlyAccountBills(plan, currentMonth)[account.id].orEmpty(), plan.templates, showTitle = false, open = ::open)
+         "accountMovements" -> {
+          OutlinedTextField(filter, { filter = it }, label = { Text(localized("Filtrar historial de esta cuenta")) }, modifier = Modifier.fillMaxWidth())
+          MovementCategoryFilter(snapshot.categories, accountMovementCategory) { accountMovementCategory = it }
+          OperationCards(snapshot, snapshot.operations.filter {
+           (it.bookedDate ?: it.date).startsWith(currentMonth) && (it.accountId == account.id || it.destinationId == account.id) &&
+            it.inCategory(accountMovementCategory) && (it.matchesCategory(filter) || listOf(it.merchant, it.date, it.type).any { part -> part.contains(filter, true) })
+          }, ::open)
+          HoldCards(snapshot.copy(holds = snapshot.holds.filter { it.accountId == account.id && it.date.startsWith(currentMonth) }), ::open)
+         }
+         "accountStatements" -> AccountStatementHistory(snapshot, commitmentPlan, account, ::open)
+        }
+       }
+      }
       accountSection -> {
        val monthlyBills = monthlyAccountBills(plan, currentMonth)
-       Action(localized("Crear cuenta"), accent = true) { open("account") }
-       if (accountId.isEmpty()) Action(localized("Importar cuentas")) { open("import") }
-       if (accountId.isNotEmpty()) {
-        CompactRecordAction(localized("← Todos los productos")) { back() }
+       if (accountDetail) {
         snapshot.accounts.find { it.id == accountId }?.let { account ->
          val bills = monthlyBills[account.id].orEmpty()
          AccountCard(account, bills, detailed = true)
+         AccountActions(listOf(
+          CompactAction(localized("Gastos y apps del mes"), localized("Gastos y apps del mes")) { open("accountBills") },
+          CompactAction(localized("Movimientos del mes"), localized("Movimientos del mes")) { open("accountMovements") },
+         ))
          GoldClasp()
-         AccountMonthlyBills(bills, plan.templates, ::open)
-         GoldClasp()
-         AccountMonthlySavings(account, commitmentPlan, currentMonth)
-         GoldClasp()
-         Text(localized("Última conciliación: ") + (account.lastReconciliation?.let { localized("{0} · {1} · {2}\nDiferencia {3}", it.cutDate, comparisonLabel(it.balanceType), comparisonLabel(it.status), money(it.differenceMinor, account.currency)) } ?: localized("Sin comparar")))
+         Text(localized("Más opciones"), style = MaterialTheme.typography.titleLarge)
          AccountActions(buildList {
           add(CompactAction(localized("Editar cuenta"), localized("Editar cuenta")) { open("editAccount", account.id) })
           add(CompactAction(if (account.archived) localized("Restaurar cuenta archivada") else localized("Archivar cuenta"), if (account.archived) localized("Restaurar") else localized("Archivar")) { open("archive", account.id) })
@@ -442,27 +496,16 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
            }
           }
          })
-         if (account.kind == "LIABILITY") CreditStatementCards(commitmentPlan, snapshot, account.id, ::open)
-         snapshot.reconciliations.filter { it.accountId == account.id }.forEach { comparison ->
-          InfoCard(localized("Corte {0} · {1}", comparison.cutDate, comparisonLabel(comparison.status)), localized("{0}\nObservado {1}\nRegistrado {2}\nDiferencia {3}\n{4}", comparisonLabel(comparison.balanceType), money(comparison.observedMinor, account.currency), money(comparison.recordedMinor, account.currency), money(comparison.differenceMinor, account.currency), comparison.reason), 3)
-          if (!comparison.applied) {
-           Text(localized("Sin aplicar"))
-           Action(localized("Editar conciliación")) { open("editReconciliation", comparison.id) }
-           Action(localized("Eliminar conciliación")) { open("deleteReconciliation", comparison.id) }
-          } else Text(localized("Ajuste aplicado"))
-          if (comparison.balanceType == "BOOKED" && comparison.status == "DIFFERENCE") Action(localized("Resolver diferencia con ajuste explícito")) { open("resolve", comparison.id) }
-         }
          GoldClasp()
-         Text(localized("Movimientos del mes"), style = MaterialTheme.typography.titleLarge)
-         OutlinedTextField(filter, { filter = it }, label = { Text(localized("Filtrar historial de esta cuenta")) }, modifier = Modifier.fillMaxWidth())
-         MovementCategoryFilter(snapshot.categories, accountMovementCategory) { accountMovementCategory = it }
-         OperationCards(snapshot, snapshot.operations.filter {
-          (it.bookedDate ?: it.date).startsWith(currentMonth) && (it.accountId == account.id || it.destinationId == account.id) &&
-           it.inCategory(accountMovementCategory) && (it.matchesCategory(filter) || listOf(it.merchant, it.date, it.type).any { part -> part.contains(filter, true) })
-         }, ::open)
-         HoldCards(snapshot.copy(holds = snapshot.holds.filter { it.accountId == account.id && it.date.startsWith(currentMonth) }), ::open)
+         AccountMonthlySavings(account, commitmentPlan, currentMonth)
+         GoldClasp()
+         Text(localized("Historial de conciliaciones y ajustes"), style = MaterialTheme.typography.titleLarge)
+         Text(localized("Última conciliación: ") + (account.lastReconciliation?.let { localized("{0} · {1} · {2}\nDiferencia {3}", it.cutDate, comparisonLabel(it.balanceType), comparisonLabel(it.status), money(it.differenceMinor, account.currency)) } ?: localized("Sin comparar")))
+         Action(localized("Conciliaciones y estados de cuenta"), menu = true) { open("accountStatements") }
         }
        } else {
+        Action(localized("Crear cuenta"), accent = true) { open("account") }
+        Action(localized("Importar cuentas")) { open("import") }
         snapshot.accounts.groupBy { it.productId }.values.flatten().forEachIndexed { index, account ->
          if (index > 0) GoldClasp()
          AccountCard(account, monthlyBills[account.id].orEmpty()) { rememberPage(); accountId = account.id; filter = ""; success = "" }
@@ -535,39 +578,56 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
  }
 }
 @Composable private fun AccountCard(account: AccountDetail, bills: List<PlannedOccurrence>, detailed: Boolean = false, onClick: (() -> Unit)? = null) {
- Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
-  verticalArrangement = Arrangement.spacedBy(6.dp)) {
- Text(account.name + if (account.archived) localized(" · Archivada") else "", style = MaterialTheme.typography.titleLarge)
- Column(Modifier.fillMaxWidth().panelShape()
-  .padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-   Text(account.accountTypeLabel(), style = MaterialTheme.typography.titleMedium)
-   val palette = LocalPalette.current
-   val label = when {
-    account.kind != "LIABILITY" -> localized("Saldo contabilizado")
-    account.balanceMinor >= 0 -> localized("Saldo a favor en tarjeta")
-    else -> localized("Deuda")
+ val palette = LocalPalette.current
+ val cardSurface = if (detailed) Modifier.panelShape(palette.card).padding(16.dp) else Modifier
+ val click = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+ Column(Modifier.fillMaxWidth().then(cardSurface).then(click), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+  CompositionLocalProvider(LocalContentColor provides if (detailed) palette.cardInk else palette.ink) {
+   Text(account.name + if (account.archived) localized(" · Archivada") else "",
+    style = if (detailed) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
+   val detailsSurface = if (detailed) Modifier else Modifier.panelShape().padding(14.dp)
+   Column(Modifier.fillMaxWidth().then(detailsSurface), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(account.accountTypeLabel(), style = MaterialTheme.typography.titleMedium)
+    val label = when {
+     account.kind != "LIABILITY" -> localized("Saldo contabilizado")
+     account.balanceMinor >= 0 -> localized("Saldo a favor en tarjeta")
+     else -> localized("Deuda")
+    }
+    val amount = if (account.kind == "LIABILITY" && account.balanceMinor < 0) {
+     account.currency.name + " " + debt(account.balanceMinor)
+    } else money(account.balanceMinor, account.currency)
+    val amountColor = when {
+     !detailed -> palette.balanceColor(account.balanceMinor.compareTo(0L))
+     account.balanceMinor < 0 -> palette.cardNegative
+     else -> palette.cardInk
+    }
+    Text(androidx.compose.ui.text.buildAnnotatedString {
+     append(label)
+     append(" ")
+     pushStyle(androidx.compose.ui.text.SpanStyle(color = amountColor))
+     append(amount)
+     pop()
+    }, style = MaterialTheme.typography.titleLarge)
+    if (account.kind != "LIABILITY") {
+     val assigned = pendingOutsideReserves(account, bills)
+     val unassigned = BigDecimal.valueOf(account.unassignedMinor, 2) - assigned
+     Text(localized("Reservado para Ahorros ") + money(account.reservedMinor, account.currency))
+     if (assigned.signum() > 0) Text(localized("Asignado a gastos y apps ") + account.currency + " " + assigned.toPlainString())
+     Text(localized("Sin Asignar - Sobrante ") + account.currency + " " + unassigned.toPlainString())
+    } else if (detailed) {
+     val creditAvailable = BigDecimal.valueOf(account.creditLimitMinor, 2)
+      .add(BigDecimal.valueOf(account.balanceMinor, 2))
+      .subtract(BigDecimal.valueOf(account.heldMinor, 2))
+     Text(localized("Límite {0} · No es dinero propio", money(account.creditLimitMinor, account.currency)))
+     Text(localized("Crédito disponible tras retenciones {0} {1}", account.currency, creditAvailable.toPlainString()))
+    }
+    if (detailed) Text(localized("Retenciones pendientes {0}", money(account.heldMinor, account.currency)))
+    if (detailed && account.kind != "LIABILITY") {
+     val available = BigDecimal.valueOf(account.balanceMinor, 2).subtract(BigDecimal.valueOf(account.heldMinor, 2))
+     Text(localized("Disponible tras retenciones {0} {1}", account.currency, available.toPlainString()))
+    }
    }
-   val amount = if (account.kind == "LIABILITY" && account.balanceMinor < 0) {
-    account.currency.name + " " + debt(account.balanceMinor)
-   } else money(account.balanceMinor, account.currency)
-   Text(androidx.compose.ui.text.buildAnnotatedString {
-    append(label)
-    append(" ")
-    pushStyle(androidx.compose.ui.text.SpanStyle(color = palette.balanceColor(account.balanceMinor.compareTo(0L))))
-    append(amount)
-    pop()
-   }, style = MaterialTheme.typography.titleLarge)
-   if (account.kind != "LIABILITY") {
-    val assigned = pendingOutsideReserves(account, bills)
-    val unassigned = BigDecimal.valueOf(account.unassignedMinor, 2) - assigned
-    Text(localized("Reservado para Ahorros ") + money(account.reservedMinor, account.currency))
-    if (assigned.signum() > 0) Text(localized("Asignado a gastos y apps ") + account.currency + " " + assigned.toPlainString())
-    Text(localized("Sin Asignar - Sobrante ") + account.currency + " " + unassigned.toPlainString())
-   }
-   else if (detailed) { Text(localized("Límite {0} · No es dinero propio", money(account.creditLimitMinor, account.currency))); Text(localized("Crédito disponible tras retenciones {0} {1}", account.currency, BigDecimal.valueOf(account.creditLimitMinor, 2).add(BigDecimal.valueOf(account.balanceMinor, 2)).subtract(BigDecimal.valueOf(account.heldMinor, 2)).toPlainString())) }
-   if (detailed) Text(localized("Retenciones pendientes {0}", money(account.heldMinor, account.currency)))
-   if (detailed && account.kind != "LIABILITY") Text(localized("Disponible tras retenciones {0} {1}", account.currency, BigDecimal.valueOf(account.balanceMinor, 2).subtract(BigDecimal.valueOf(account.heldMinor, 2)).toPlainString()))
- }
+  }
  }
 }
 private fun OperationDetail.inCategory(id: String) =
@@ -652,9 +712,9 @@ internal fun userError(error: Exception): String = localized(
  localized("No se guardó. {0}"),
  error.message?.let { AppLanguage.current.backendMessage(it) } ?: localized("Revisa los datos e inténtalo de nuevo."),
 )
-internal fun actionTitle(action: String): String = mapOf("editReconciliation" to localized("Editar conciliación"), "deleteReconciliation" to localized("Eliminar conciliación"), "account" to localized("Crear cuenta"), "editAccount" to localized("Editar cuenta"), "rename" to localized("Editar nombre"), "archive" to localized("Archivar / restaurar"), "expense" to localized("Registrar gasto"), "income" to localized("Registrar ingreso"), "credit" to localized("Compra con crédito"), "payment" to localized("Pago de tarjeta"), "transfer" to localized("Transferencia propia"), "withdraw" to localized("Retiro de efectivo"), "fx" to localized("Conversión real"), "correct" to localized("Corrección auditada"), "void" to localized("Anular con motivo"), "refund" to localized("Reembolso parcial"), "reserve" to localized("Asignar reserva"), "release" to localized("Liberar reserva"), "redistribute" to localized("Redistribuir reserva"), "moveReserve" to localized("Mover reserva y dinero"), "reconcile" to localized("Comparar con el banco"), "resolve" to localized("Ajuste explícito"), "hold" to localized("Retención pendiente"), "confirmHold" to localized("Confirmar cargo"), "releaseHold" to localized("Liberar retención"), "import" to localized("Importación asistida"))[action] ?: action
+internal fun actionTitle(action: String): String = mapOf("editCategory" to localized("Editar categoría"), "editReconciliation" to localized("Editar conciliación"), "deleteReconciliation" to localized("Eliminar conciliación"), "account" to localized("Crear cuenta"), "editAccount" to localized("Editar cuenta"), "rename" to localized("Editar nombre"), "archive" to localized("Archivar / restaurar"), "expense" to localized("Registrar gasto"), "income" to localized("Registrar ingreso"), "credit" to localized("Compra con crédito"), "payment" to localized("Pago de tarjeta"), "transfer" to localized("Transferencia propia"), "withdraw" to localized("Retiro de efectivo"), "fx" to localized("Conversión real"), "correct" to localized("Corrección auditada"), "void" to localized("Anular con motivo"), "refund" to localized("Reembolso parcial"), "reserve" to localized("Asignar reserva"), "release" to localized("Liberar reserva"), "redistribute" to localized("Redistribuir reserva"), "moveReserve" to localized("Mover reserva y dinero"), "reconcile" to localized("Comparar con el banco"), "resolve" to localized("Ajuste explícito"), "hold" to localized("Retención pendiente"), "confirmHold" to localized("Confirmar cargo"), "releaseHold" to localized("Liberar retención"), "import" to localized("Importación asistida"))[action] ?: action
 
-private fun comparisonLabel(code: String): String = when (code) {
+internal fun comparisonLabel(code: String): String = when (code) {
  "BOOKED" -> localized("Saldo contabilizado")
  "AVAILABLE" -> localized("Disponible")
  "DIFFERENCE" -> localized("Diferencia")

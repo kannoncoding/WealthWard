@@ -2,6 +2,12 @@ package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.HorizontalDivider
@@ -47,7 +53,7 @@ internal fun MonthlySummary(
     open: (String, String) -> Unit,
 ) {
     val palette = LocalPalette.current
-    val accounts = ledger.accounts.filter { !it.archived }.associateBy { it.id }
+    val accounts = ledger.accounts.filter { !it.archived && !it.hiddenFromSummary }.associateBy { it.id }
     val cash = accounts.values.filter { it.kind == "CASH" }
     val end = YearMonth.parse(month).atEndOfMonth()
     val occurrences = plan.occurrences.filter { it.nature != PlanNature.INCOME && it.paymentPendingMinor > 0 }
@@ -67,11 +73,13 @@ internal fun MonthlySummary(
         .filter { it.group.isPersonalGroup() }.map { it.id }.toSet()
     // Statements and purchases supply due dates, but the ledger balance is the
     // current debt, including opening balances and amounts without a statement.
+    val hiddenCardIds = ledger.accounts.filter { it.hiddenFromSummary && it.kind == "LIABILITY" }.map { it.id }.toSet()
     val cardPayments = accounts.values.filter { it.kind == "LIABILITY" && it.balanceMinor < 0 }.map {
         Due("card:${it.id}", it.name, null, Money(Math.negateExact(it.balanceMinor), it.currency), it.id)
     }
-    val thisMonth = pending.filter { it.date!! <= end } +
-        other.filter { !it.id.startsWith("credit:") && !it.id.startsWith("statement:") } + cardPayments
+    val visiblePending = pending.filter { it.account !in hiddenCardIds }
+    val thisMonth = visiblePending.filter { it.date!! <= end } +
+        other.filter { it.account !in hiddenCardIds && !it.id.startsWith("credit:") && !it.id.startsWith("statement:") } + cardPayments
     if (showAllPayments) {
         Panel {
             if (thisMonth.isEmpty()) Text(localized("No hay pagos pendientes para este mes."))
@@ -127,7 +135,7 @@ internal fun MonthlySummary(
         .padding(horizontal = 5.dp, vertical = 5.dp)) {
         Text(localized("Próximamente"), style = MaterialTheme.typography.titleLarge, fontSize = 18.sp,
             modifier = Modifier.padding(bottom = 5.dp))
-        val preview = (pending + other.filter { it.date != null })
+        val preview = (visiblePending + other.filter { it.date != null && it.account !in hiddenCardIds })
             .filter { it.date != null && it.date <= end }
             .filterNot { due -> due.occurrence?.let { it.group.isPersonalGroup() || it.templateId in personalTemplates } == true }
             .sortedBy { it.date }.take(3)
@@ -152,6 +160,46 @@ internal fun MonthlySummary(
                 }
             }
         }
+    }
+    val target = plan.plans.filter { it.month == month }.maxByOrNull { it.version }
+        ?.takeIf { it.targetMinor > 0 }
+    val overdueStatement = commitments.statements.any {
+        it.pendingMinor > 0L && it.statement.accountId !in hiddenCardIds &&
+            LocalDate.parse(it.statement.dueDate) < today
+    }
+    val savingsMet = projection?.input?.comparison?.plannedSaving
+        ?.takeIf { goals -> goals.any { it.minor > 0L } }
+        ?.let { lines.none { it.component == ProjectionComponent.SAVING && (it.amount?.minor ?: 0L) > 0L } }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        FinancialIndicator(localized("Pagos al Día"),
+            if (projection == null) null else !overdueStatement && (thisMonth + other).none { it.account !in hiddenCardIds && it.date?.isBefore(today) == true }, Modifier.weight(1f))
+        FinancialIndicator(localized("Meta Sobrante"),
+            if (projection == null || target == null) null else
+                currentRemaining[target.targetCurrency]?.let { it >= BigDecimal.valueOf(target.targetMinor, 2) },
+            Modifier.weight(1f))
+        FinancialIndicator(localized("Ahorros"), savingsMet, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun FinancialIndicator(label: String, state: Boolean?, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    val color = when (state) {
+        true -> if (palette.ink.luminance() > .5f) Color(0xFF8BE0A5) else Color(0xFF246940)
+        false -> palette.balanceColor(-1)
+        null -> palette.ink
+    }
+    val status = localized(when (state) {
+        true -> "Objetivo cumplido"
+        false -> "Objetivo pendiente"
+        null -> "Sin datos suficientes"
+    })
+    Column(modifier.padding(horizontal = 3.dp).clearAndSetSemantics { contentDescription = "$label · $status" },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(36.dp).border(1.dp, color, CircleShape), contentAlignment = Alignment.Center) {
+            Text(when (state) { true -> "✓"; false -> "×"; null -> "–" }, color = color, fontSize = 22.sp)
+        }
+        Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
     }
 }
 

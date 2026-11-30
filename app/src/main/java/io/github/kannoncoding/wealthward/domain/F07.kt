@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit
 enum class DebtKind { PERSONAL_LOAN, INSTALLMENT, MORTGAGE, OTHER }
 enum class DebtAmortization { MANUAL, FIXED_MONTHLY }
 enum class ExtraPaymentPolicy { REDUCE_TERM, REDUCE_INSTALLMENT, MANUAL }
+enum class InstallmentShortfall { CARRY_FORWARD, KEEP_IN_DEBT }
 enum class SavingAction { CONTRIBUTE, WITHDRAW, REALLOCATE, TRANSFER, EXTERNAL }
 enum class CreditEvidenceKind { PURCHASE, PAYMENT }
 
@@ -46,9 +47,13 @@ data class DebtPayment(
     val chargesMinor: Long,
     val actualNextInstallmentMinor: Long? = null,
     val actualRemainingMonths: Int? = null,
+    val scheduledExpectedMinor: Long? = null,
+    val installmentShortfall: InstallmentShortfall? = null,
 ) {
     val totalMinor: Long get() = Math.addExact(Math.addExact(principalMinor, interestMinor), chargesMinor)
     val extra: Boolean get() = installmentMonth == null
+    val shortfallMinor: Long get() = scheduledExpectedMinor?.let { (it - totalMinor).coerceAtLeast(0) } ?: 0
+    val hasExcess: Boolean get() = scheduledExpectedMinor?.let { totalMinor > it } ?: false
 }
 
 data class CreditorBalance(val id: String, val debtId: String, val date: String, val principalMinor: Long, val reference: String)
