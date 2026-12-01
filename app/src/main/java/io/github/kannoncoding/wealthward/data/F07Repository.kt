@@ -91,8 +91,12 @@ class F07Repository(private val db: WealthDatabase) {
                     .last().let { if (it.voided) 0L else kotlin.math.abs(it.destinationMinor ?: 0L) }
             })
             val holdIds = financial.holds.filter { it.accountId == statement.accountId && it.status == "PENDING" }.map { it.id }
+            val paidInFull = financial.operations.any {
+                it.fullCardPayment && !it.voided && it.destinationId == statement.accountId &&
+                    (it.bookedDate ?: it.date) >= statement.cutoffDate
+            }
             CreditStatementStatus(statement, financial.accounts.first { it.id == statement.accountId }.openingMinor,
-                (statement.statementMinor - cashPaid).coerceAtLeast(0), holdIds)
+                if (paidInFull) 0L else (statement.statementMinor - cashPaid).coerceAtLeast(0), holdIds)
         }
         val archived = data.f07Rows("debts").filter { !it.isNull("archive") }.map { opening ->
             val archive = opening.getJSONObject("archive")

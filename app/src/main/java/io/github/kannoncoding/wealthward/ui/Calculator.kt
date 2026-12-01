@@ -203,13 +203,36 @@ private fun CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem
     ) {
         val visibleGroups = if (mode.group == null) CalculatorGroup.entries else listOf(mode.group)
         visibleGroups.forEachIndexed { index, group ->
+            val rows = groups[group].orEmpty()
+            val ids = rows.map { it.id }.toSet()
+            val allSelected = ids.isNotEmpty() && selected.containsAll(ids)
             item(key = group.name) {
+                val palette = LocalPalette.current
+                val label = localized(if (allSelected) "Deseleccionar todo" else "Seleccionar todo")
+                val outline = if (palette.base == calculatorInk) Color(0xFF6E675D) else Color(0xFF8B806C)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (index > 0) CalculatorClasp()
-                    CalculatorText(localized(group.label), 16, LocalPalette.current.ink, weight = FontWeight.Bold)
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val actionWidth = minOf(150.dp, maxWidth * (150f / 358f))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            CalculatorText(localized(group.label), 16, palette.ink, Modifier.weight(1f), FontWeight.Bold)
+                            Box(
+                                Modifier.width(actionWidth).heightIn(min = 44.dp)
+                                    .calculatorPanel(22, palette.panel, outline)
+                                    .semantics { contentDescription = "$label · ${localized(group.label)}" }
+                                    .clickable(enabled = ready && ids.isNotEmpty(), role = Role.Button) {
+                                        checked = ArrayList(if (allSelected) selected - ids else selected + ids)
+                                    }.padding(horizontal = 9.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CalculatorText(label, 12, palette.ink.copy(alpha = if (ready && ids.isNotEmpty()) 1f else .5f),
+                                    weight = FontWeight.SemiBold, align = TextAlign.Center)
+                            }
+                        }
+                    }
                 }
             }
-            val rows = groups[group].orEmpty()
             if (rows.isEmpty()) item {
                 CalculatorText(localized(if (ready) "Sin importes para este período." else "Cargando importes…"),
                     12, calculatorMuted())

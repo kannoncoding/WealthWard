@@ -90,7 +90,7 @@ internal fun MonthlySummary(
                         if (it.templateId.startsWith("term-debt:"))
                             "f07installment" to (it.nominalMonth + "/" + it.templateId.removePrefix("term-debt:"))
                         else "f06pay" to it.id
-                    } ?: due.account?.takeIf { due.id.startsWith("card:") }?.let { "payment" to it }
+                    } ?: due.account?.takeIf { due.id.startsWith("card:") }?.let { CARD_PAYMENT_OPTIONS to it }
                     UpcomingPaymentRow(due, month, onClick = action?.let { (route, argument) -> { open(route, argument) } })
                 }
         }

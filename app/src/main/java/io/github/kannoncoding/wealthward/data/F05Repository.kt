@@ -55,7 +55,7 @@ class F05Repository(private val db: WealthDatabase) {
   }
   return F05Snapshot(accounts,operations,holds,recs,state.list("audit").map { AuditDetail(it.getString("requestId"),it.getString("action"),it.getString("subjectId"),it.getString("reason")) },state.categoryCatalog(),state.reserveFunds(reserves))
  }
- internal fun operation(o: JSONObject) = OperationDetail(o.getString("id"),o.getString("date"),o.getString("type"),o.getString("accountId"),o.text("destinationId"),o.getLong("amountMinor"),o.longOrNull("destinationMinor"),o.getString("merchant"),o.getString("category"),o.getString("notes"),o.list("splits").map { ExpenseSplit(it.getString("category"),it.getLong("minor"),it.text("purposeId")) },o.text("originalId"),o.getBoolean("voided"),o.getLong("refundedMinor"),o.getLong("expenseMinor"),o.optLong("feeMinor"),o.text("rate"),o.text("rateSource"),o.optString("bookedDate",o.getString("date")),o.optString("rateDate",o.getString("date")),o.optString("fundingAccountId").takeIf { it.isNotBlank() && it!="null" },o.optString("fundingPurposeId").takeIf { it.isNotBlank() && it!="null" },o.optLong("settledMinor"),o.optJSONArray("creditAllocations")?.let { a -> (0 until a.length()).map { i -> val e=a.getJSONObject(i); CreditPaymentAllocation(e.getString("purchaseId"),e.getLong("minor"),e.text("purposeId"),e.getLong("sourceMinor")) } } ?: emptyList(),o.optBoolean("previouslyDeducted"), (o.optJSONArray("reserveEffects") ?: JSONArray()).let { effects -> (0 until effects.length()).map { effects.getJSONObject(it) } }.map { effect -> ReserveEffect(effect.getString("accountId"), effect.getString("purposeId"), effect.getLong("minor")) })
+ internal fun operation(o: JSONObject) = OperationDetail(o.getString("id"),o.getString("date"),o.getString("type"),o.getString("accountId"),o.text("destinationId"),o.getLong("amountMinor"),o.longOrNull("destinationMinor"),o.getString("merchant"),o.getString("category"),o.getString("notes"),o.list("splits").map { ExpenseSplit(it.getString("category"),it.getLong("minor"),it.text("purposeId")) },o.text("originalId"),o.getBoolean("voided"),o.getLong("refundedMinor"),o.getLong("expenseMinor"),o.optLong("feeMinor"),o.text("rate"),o.text("rateSource"),o.optString("bookedDate",o.getString("date")),o.optString("rateDate",o.getString("date")),o.optString("fundingAccountId").takeIf { it.isNotBlank() && it!="null" },o.optString("fundingPurposeId").takeIf { it.isNotBlank() && it!="null" },o.optLong("settledMinor"),o.optJSONArray("creditAllocations")?.let { a -> (0 until a.length()).map { i -> val e=a.getJSONObject(i); CreditPaymentAllocation(e.getString("purchaseId"),e.getLong("minor"),e.text("purposeId"),e.getLong("sourceMinor")) } } ?: emptyList(),o.optBoolean("previouslyDeducted"), (o.optJSONArray("reserveEffects") ?: JSONArray()).let { effects -> (0 until effects.length()).map { effects.getJSONObject(it) } }.map { effect -> ReserveEffect(effect.getString("accountId"), effect.getString("purposeId"), effect.getLong("minor")) },o.optBoolean("fullCardPayment"),o.optLong("unallocatedCardPrincipalMinor"))
  private fun reconciliation(o: JSONObject) = ReconciliationDetail(o.getString("id"),o.getString("accountId"),o.getString("cutDate"),o.getString("balanceType"),o.getLong("observedMinor"),o.getLong("recordedMinor"),o.getLong("differenceMinor"),(0 until o.getJSONArray("reviewedIds").length()).map { o.getJSONArray("reviewedIds").getString(it) },o.getString("status"),o.getString("reason"),o.has("adjustmentId"))
  suspend fun execute(command: F05Command): String = execute(command, false)
 
@@ -219,6 +219,7 @@ class F05Repository(private val db: WealthDatabase) {
    is F05Command.Record -> record(c,state)
    is F05Command.EditFund -> state.editReserveFund(c.fundId,c.details,snapshot(state).accounts)
    is F05Command.ArchiveFund -> state.archiveReserveFund(c.fundId)
+   is F05Command.PayFullCard -> payFullCard(c,state)
    is F05Command.Transfer -> transfer(c,state)
    is F05Command.FundReserve -> fund(state,c.accountId,c.purposeId,c.name,c.amountMinor)
    is F05Command.Redistribute -> {
@@ -236,6 +237,7 @@ class F05Repository(private val db: WealthDatabase) {
    is F05Command.CorrectTransfer -> {
     val original = state.find("operations", c.operationId) ?: invalid("Unknown operation")
     if(original.getString("type") !in setOf("TRANSFER", "FX_TRANSFER", "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT")) invalid("Choose a transfer to correct")
+    if (original.optBoolean("fullCardPayment")) invalid("Anula el pago total antes de registrarlo nuevamente.")
     val entry = operation(original)
     val destination = entry.destinationId ?: invalid("Unknown transfer destination")
     val purpose = original.optJSONArray("reserveEffects")?.optJSONObject(0)?.text("purposeId")
@@ -389,7 +391,78 @@ class F05Repository(private val db: WealthDatabase) {
   state.appendRow("operations",operation)
   invalidateReconciliations(state,c.requestId)
  }
- private suspend fun transfer(c:F05Command.Transfer,state:JSONObject,original:String?=null) {
+ private suspend fun payFullCard(c:F05Command.PayFullCard,state:JSONObject) {
+  val card = account(c.cardId,state)
+  val source = account(c.sourceId,state)
+  if (card.kind != "LIABILITY" || source.kind != "CASH" || source.currency != card.currency)
+   invalid("Elegí una cuenta de origen en la moneda de la tarjeta.")
+  val snapshot = snapshot(state)
+  val balance = snapshot.accounts.single { it.id == card.id }.balanceMinor
+  if (balance >= 0L || BigInteger.valueOf(balance).negate() != BigInteger.valueOf(c.expectedDebtMinor))
+   invalid("El saldo de la tarjeta cambió. Revisalo antes de confirmar.")
+  val paymentDay = date(c.date)
+  if (paymentDay > LocalDate.now(BusinessTime.zone)) invalid("La fecha del pago no puede ser futura.")
+  val latestComparison = state.list("reconciliations").asReversed().filter {
+   it.getString("accountId") == card.id && it.getString("balanceType") == "BOOKED"
+  }.maxByOrNull { it.getString("cutDate") }
+  if (latestComparison?.getString("status") == "DIFFERENCE" &&
+      latestComparison.getLong("recordedMinor") == balance)
+   invalid("Resolvé la diferencia de conciliación antes de pagar la deuda total.")
+  val cardOperations = snapshot.operations.filter { it.accountId == card.id || it.destinationId == card.id }
+  val commitments = state.commitments()
+  val latestStatement = commitments.f07Rows("statements").map { it.creditStatement() }
+   .filter { it.accountId == card.id && date(it.cutoffDate) <= paymentDay }.maxByOrNull { it.cutoffDate }
+  if (latestStatement != null && cardOperations.none {
+    it.fullCardPayment && !it.voided && (it.bookedDate ?: it.date) >= latestStatement.cutoffDate
+   }) {
+   val linkedIds = (latestStatement.paymentIds + commitments.f07Rows("statementPayments")
+    .filter { it.getString("statementId") == latestStatement.id }.map { it.getString("operationId") }).toSet()
+   val corrections = cardOperations.filter { it.type in setOf("CREDIT_PAYMENT", "FX_CREDIT_PAYMENT") }
+    .filter { it.originalId != null }.associateBy { it.originalId }
+   val linkedPaid = cardOperations.filter { it.id in linkedIds }.fold(BigInteger.ZERO) { total, original ->
+    val effective = generateSequence(original) { corrections[it.id] }.last()
+    if (effective.voided) total else total + BigInteger.valueOf(effective.destinationMinor ?: 0L).abs()
+   }
+   val unmatched = BigInteger.valueOf(latestStatement.statementMinor) - linkedPaid
+   val confirmedByBank = latestComparison?.let {
+    it.getString("status") in setOf("MATCHED", "ADJUSTED") &&
+     it.getString("cutDate") >= latestStatement.cutoffDate && it.getLong("observedMinor") == balance
+   } == true
+   if (unmatched > BigInteger.valueOf(c.expectedDebtMinor) && !confirmedByBank)
+    invalid("Resolvé la diferencia de conciliación antes de pagar la deuda total.")
+  }
+  if (cardOperations.any { LocalDate.parse(it.bookedDate ?: it.date) > paymentDay })
+   invalid("La fecha del pago es anterior a un movimiento de la tarjeta.")
+
+  val latestFullIndex = cardOperations.indexOfLast { it.fullCardPayment && !it.voided }
+  var remaining = c.expectedDebtMinor
+  val allocations = buildList {
+   if (card.openingMinor < 0 && latestFullIndex < 0) {
+    val openingId = "opening:${card.id}"
+    val settled = snapshot.operations.asSequence().filterNot { it.voided }
+     .flatMap { it.creditAllocations.asSequence() }.filter { it.purchaseId == openingId }
+     .fold(BigInteger.ZERO) { total, entry -> total + BigInteger.valueOf(entry.minor) }
+    val open = BigInteger.valueOf(card.openingMinor).negate() - settled
+    val applied = open.min(BigInteger.valueOf(remaining)).longValueExact()
+    if (applied > 0) {
+     add(CreditPaymentAllocation(openingId,applied))
+     remaining -= applied
+    }
+   }
+   cardOperations.asSequence().drop(latestFullIndex + 1).filter { it.type == "CREDIT_PURCHASE" && !it.voided && !it.previouslyDeducted }
+    .sortedWith(compareBy({ it.bookedDate ?: it.date },{ it.id })).forEach { purchase ->
+     val applied = minOf(remaining,sub(sub(purchase.expenseMinor,purchase.refundedMinor),purchase.settledMinor))
+     if (applied > 0) {
+      add(CreditPaymentAllocation(purchase.id,applied))
+      remaining -= applied
+     }
+    }
+  }
+  transfer(F05Command.Transfer(c.requestId,source.id,card.id,c.expectedDebtMinor,c.expectedDebtMinor,
+   c.date,creditAllocations=allocations),state,unallocatedFullPrincipal=remaining)
+ }
+
+ private suspend fun transfer(c:F05Command.Transfer,state:JSONObject,original:String?=null,unallocatedFullPrincipal:Long?=null) {
   val a=account(c.sourceId,state); val b=account(c.destinationId,state)
   val booked=c.bookedDate ?: c.date; date(booked)
   listOf(a,b).forEach { acc -> meta(state,acc).text("openingDate")?.let { if(date(c.date)<date(it) || date(booked)<date(it)) invalid("Transfer predates account opening") } }
@@ -407,15 +480,29 @@ class F05Repository(private val db: WealthDatabase) {
    Money(sent,Currency.valueOf(a.currency)).convert(Currency.valueOf(b.currency),rate) // validate range; actual bank amounts are authoritative.
   }
   add(sent,c.feeMinor)
+  if (b.kind == "LIABILITY" && unallocatedFullPrincipal == null) {
+   val operations = state.list("operations")
+   val lastFullIndex = operations.indexOfLast {
+    it.optBoolean("fullCardPayment") && !it.getBoolean("voided") && it.text("destinationId") == b.id
+   }
+   if (lastFullIndex >= 0) {
+    val newPurchases = operations.drop(lastFullIndex + 1).map { it.getString("id") }.toSet()
+    val booked = snapshot(state).accounts.single { it.id == b.id }.balanceMinor
+    if (BigInteger.valueOf(received) > BigInteger.valueOf(booked).negate() ||
+        c.creditAllocations.any { it.purchaseId !in newPurchases })
+     invalid("Elegí compras pendientes posteriores al último pago total.")
+   }
+  }
   val type=if(b.kind=="LIABILITY" && a.currency!=b.currency) "FX_CREDIT_PAYMENT" else if(b.kind=="LIABILITY") "CREDIT_PAYMENT" else if(a.currency!=b.currency) "FX_TRANSFER" else "TRANSFER"
   post(c.requestId,c.date,type,listOf(a to -sent,b to received),0,booked)
   if(c.feeMinor>0) post(c.requestId+":fee",c.date,"EXPENSE",listOf(a to -c.feeMinor),c.feeMinor,booked)
   val reserveEffects=JSONArray()
   val allocations=JSONArray()
+  val unallocated = unallocatedFullPrincipal ?: 0L
   if(b.kind=="LIABILITY") {
-   if(c.creditAllocations.isEmpty() || c.creditAllocations.map { it.purchaseId }.distinct().size!=c.creditAllocations.size) invalid("Credit payment requires explicit distinct purchase allocations")
-   if(exact(c.creditAllocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.minor)) })!=received) invalid("Purchase allocations must equal card principal settled")
-   var sourceTotal=BigInteger.ZERO
+   if((c.creditAllocations.isEmpty() && unallocatedFullPrincipal == null) || c.creditAllocations.map { it.purchaseId }.distinct().size!=c.creditAllocations.size) invalid("Credit payment requires explicit distinct purchase allocations")
+   if(exact(c.creditAllocations.fold(BigInteger.valueOf(unallocated)) { n,e -> n.add(BigInteger.valueOf(e.minor)) })!=received) invalid("Purchase allocations must equal card principal settled")
+   var sourceTotal=BigInteger.valueOf(unallocated)
    c.creditAllocations.forEach { e ->
     positive(e.minor)
     val opening=e.purchaseId=="opening:${b.id}"
@@ -451,7 +538,11 @@ class F05Repository(private val db: WealthDatabase) {
    r.put("minor",sub(r.getLong("minor"),sent)); changeReserve(state,b.id,it,r.getString("name"),received)
    reserveEffects.put(obj("accountId" to a.id,"purposeId" to it,"minor" to sent)); reserveEffects.put(obj("accountId" to b.id,"purposeId" to it,"minor" to -received))
   }
-  state.appendRow("operations",op(c.requestId,c.date,type,a.id,c.amountMinor,notes=c.notes,original=original,destination=b.id,destinationMinor=c.destinationMinor,fee=c.feeMinor,rate=c.rate,rateSource=c.rateSource,bookedDate=booked,rateDate=c.rateDate).put("reserveEffects",reserveEffects).put("creditAllocations",allocations))
+  val transferRow = op(c.requestId,c.date,type,a.id,c.amountMinor,notes=c.notes,original=original,destination=b.id,destinationMinor=c.destinationMinor,fee=c.feeMinor,rate=c.rate,rateSource=c.rateSource,bookedDate=booked,rateDate=c.rateDate).put("reserveEffects",reserveEffects).put("creditAllocations",allocations)
+  if (unallocatedFullPrincipal != null) {
+   transferRow.put("fullCardPayment",true).put("unallocatedCardPrincipalMinor",unallocated)
+  }
+  state.appendRow("operations",transferRow)
   if(c.feeMinor>0) state.appendRow("operations",op(c.requestId+":fee",c.date,"EXPENSE",a.id,c.feeMinor,"Transfer fee","Fees",original=c.requestId,expense=c.feeMinor,bookedDate=booked).put("feeParent",c.requestId))
   invalidateReconciliations(state,c.requestId)
  }
@@ -492,6 +583,10 @@ class F05Repository(private val db: WealthDatabase) {
  private suspend fun reverse(state:JSONObject,id:String,key:String,reason:String,allowDebt:Boolean=false) {
   if(reason.isBlank()) invalid("A correction reason is required")
   val o=state.find("operations",id) ?: invalid("Unknown operation")
+  if (o.getString("type") in setOf("CREDIT_PAYMENT", "FX_CREDIT_PAYMENT") &&
+      state.list("operations").dropWhile { it.getString("id") != id }.drop(1).any {
+       it.optBoolean("fullCardPayment") && !it.getBoolean("voided") && it.text("destinationId") == o.text("destinationId")
+      }) invalid("Anulá primero el pago total posterior de esta tarjeta.")
   if(o.optLong("settledMinor")>0) invalid("Reverse linked payments before correcting the purchase")
   if(o.has("feeParent")) invalid("Correct the parent transfer to change its separate fee")
   if(o.getBoolean("voided") || o.getLong("refundedMinor")>0) invalid("Already voided or refunded; cannot reverse")
@@ -632,6 +727,7 @@ class F05Repository(private val db: WealthDatabase) {
      if(ids.any { it.isBlank() } || ids.distinct().size!=ids.size) fail()
     }
    }
+   val requestById = requests.associateBy { it.id }
    val operations=state.getJSONArray("operations").rows(); val operationIds=operations.map { it.getString("id") }.toSet()
    val reconciliations=state.getJSONArray("reconciliations").rows().associateBy { it.getString("id") }
    val refundsByOriginal=operations.filter { it.getString("type")=="REFUND" }.groupBy { it.getString("originalId") }
@@ -698,10 +794,19 @@ class F05Repository(private val db: WealthDatabase) {
       val payment=type in setOf("CREDIT_PAYMENT","FX_CREDIT_PAYMENT")
       if((destination.kind=="LIABILITY")!=payment) fail()
       val allocations=o.optJSONArray("creditAllocations")?.rows() ?: emptyList()
+      val full = o.optBoolean("fullCardPayment")
+      val unallocated = if(full) o.integer("unallocatedCardPrincipalMinor") else 0L
+      if ((o.has("fullCardPayment") || o.has("unallocatedCardPrincipalMinor")) &&
+       (!full || type != "CREDIT_PAYMENT" || source.currency != destination.currency || unallocated < 0L ||
+        o.optLong("feeMinor") != 0L || !o.isNull("originalId") || o.integer("expenseMinor") != 0L)) fail()
+      val request = requestById[id]?.let { JSONObject(it.fingerprint) }
+      if (full != (request?.optString("_type") == "PayFullCard")) fail()
+      if (full && (request == null || request.optString("cardId") != destination.id || request.optString("sourceId") != source.id || request.integer("expectedDebtMinor") != received ||
+          request.optString("date") != o.getString("date"))) fail()
       if(payment) {
-       if(allocations.isEmpty() || allocations.map { it.getString("purchaseId") }.distinct().size!=allocations.size) fail()
-       if(allocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.integer("minor"))) }!=BigInteger.valueOf(received)) fail()
-       if(allocations.fold(BigInteger.ZERO) { n,e -> n.add(BigInteger.valueOf(e.integer("sourceMinor"))) }!=BigInteger.valueOf(sent)) fail()
+       if((allocations.isEmpty() && !full) || allocations.map { it.getString("purchaseId") }.distinct().size!=allocations.size) fail()
+       if(allocations.fold(BigInteger.valueOf(unallocated)) { n,e -> n.add(BigInteger.valueOf(e.integer("minor"))) }!=BigInteger.valueOf(received)) fail()
+       if(allocations.fold(BigInteger.valueOf(unallocated)) { n,e -> n.add(BigInteger.valueOf(e.integer("sourceMinor"))) }!=BigInteger.valueOf(sent)) fail()
        allocations.forEach { e ->
         val key=e.getString("purchaseId"); val p=byId[key]
         if(key=="opening:${destination.id}") {

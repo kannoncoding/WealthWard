@@ -440,14 +440,28 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     origin?.reserves.orEmpty().filter { it.minor > 0 && !it.purposeId.startsWith("saving-goal:") }.map { it.purposeId to "${it.name} · ${decimal(it.minor)}" }) else ""
    val allocations = mutableListOf<() -> CreditPaymentAllocation>()
    if (action == "payment") {
-    val purchases = snapshot.operations.filter { it.accountId == destination && it.type == "CREDIT_PURCHASE" && !it.previouslyDeducted && !it.voided && purchaseRemainder(it).signum() > 0 }
+    val operations = snapshot.operations
+    val lastFullPayment = operations.indexOfLast { it.destinationId == destination && it.fullCardPayment && !it.voided }
+    val debt = BigDecimal.valueOf(target?.balanceMinor ?: 0, 2).negate().max(BigDecimal.ZERO)
+    val purchases = operations.drop(lastFullPayment + 1).filter {
+     it.accountId == destination && it.type == "CREDIT_PURCHASE" &&
+      !it.previouslyDeducted && !it.voided && purchaseRemainder(it).signum() > 0
+    }
     val openingId = "opening:$destination"
-    val openingSettled = snapshot.operations.filter { !it.voided }.flatMap { it.creditAllocations }.filter { it.purchaseId == openingId }.fold(BigDecimal.ZERO) { sum, entry -> sum.add(BigDecimal.valueOf(entry.minor, 2)) }
-    val openingDebt = BigDecimal.valueOf(target?.openingMinor ?: 0, 2).negate().subtract(openingSettled)
-    val purchaseOptions = purchases.map { it.id to localized("{0} · {1} · Pendiente {2}", it.date, it.merchant, purchaseRemainder(it).toPlainString()) } + if (openingDebt.signum() > 0) listOf(openingId to localized("Principal inicial · Pendiente {0}", openingDebt.toPlainString())) else emptyList()
+    val openingSettled = operations.filter { !it.voided }.flatMap { it.creditAllocations }
+     .filter { it.purchaseId == openingId }.sumOf { BigDecimal.valueOf(it.minor, 2) }
+    val openingDebt = if (lastFullPayment < 0)
+     BigDecimal.valueOf(target?.openingMinor ?: 0, 2).negate().subtract(openingSettled).min(debt)
+    else BigDecimal.ZERO
+    val purchaseOptions = buildList {
+     if (debt.signum() > 0) purchases.forEach {
+      add(it.id to localized("{0} · {1} · Pendiente {2}", it.date, it.merchant, purchaseRemainder(it).min(debt).toPlainString()))
+     }
+     if (openingDebt.signum() > 0) add(openingId to localized("Principal inicial · Pendiente {0}", openingDebt.toPlainString()))
+    }
     val count = f.value("allocationCount", "1").toIntOrNull() ?: 1
     Text(localized("Compras que liquida este pago"), style = MaterialTheme.typography.titleMedium)
-    if (purchaseOptions.isEmpty()) Text(localized("Esta moneda de tarjeta no tiene compras ni principal inicial pendientes para enlazar. Registra primero la compra real."), color = MaterialTheme.colorScheme.error)
+    if (purchaseOptions.isEmpty()) Text(localized("Esta moneda de tarjeta no tiene compras ni principal inicial pendientes para enlazar."), color = MaterialTheme.colorScheme.error)
     repeat(count) { index ->
      val purchaseId = f.choice("allocationPurchase$index", localized("Compra a liquidar {0}", index + 1), purchaseOptions)
      val total = if (count == 1) f.check("allocationUseTotal$index", localized("Aplicar todo el Monto/Importe principal a esta compra"), true) else false

@@ -115,9 +115,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var screen by rememberSaveable { mutableStateOf("") }
   val calculatorActive = screen == "calculator" || screen == "calculatorSelection"
   var calculatorDarkOverride by rememberSaveable(calculatorActive) { mutableStateOf<Boolean?>(null) }
+  val cardPaymentActive = screen in cardPaymentScreens
   val nextPeriodActive = screen == "nextPeriod"
   val debtArchiveActive = screen in setOf("sectionDebt", "debtDetail", "debtArchiveHistory", "debtArchiveDetail", "debtArchiveConfirm")
-  val screenDark = nextPeriodActive || debtArchiveActive || if (calculatorActive) calculatorDarkOverride ?: isDark else isDark
+  val screenDark = cardPaymentActive || nextPeriodActive || debtArchiveActive || if (calculatorActive) calculatorDarkOverride ?: isDark else isDark
   SideEffect {
    (context as? android.app.Activity)?.window?.let { window ->
     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -158,6 +159,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var failure by rememberSaveable { mutableStateOf("") }
   var success by rememberSaveable { mutableStateOf("") }
   var busy by remember { mutableStateOf(false) }
+  var fullCardSource by rememberSaveable { mutableStateOf("") }
+  var fullCardDebt by rememberSaveable { mutableLongStateOf(0L) }
   var ready by remember { mutableStateOf(false) }
   var deferredSalaries by rememberSaveable(currentDay.toString()) { mutableStateOf(arrayListOf<String>()) }
   var salarySaving by remember { mutableStateOf(false) }
@@ -325,7 +328,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    if (busy) return
    busy = true; failure = ""
    scope.launch {
-    try { repository.execute(command); drafts.clear(); success = localized("Guardado. Los saldos están actualizados."); previousPage() }
+    try {
+     repository.execute(command)
+     drafts.clear()
+     if (command is F05Command.PayFullCard) {
+      previousPage()
+      previousPage()
+      open(CARD_PAYMENT_RECEIPT, command.cardId)
+     } else {
+      success = localized("Guardado. Los saldos están actualizados.")
+      previousPage()
+     }
+    }
     catch (e: Exception) { failure = userError(e) }
     finally { busy = false }
    }
@@ -365,7 +379,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   val scroll = key(selected, screen, subject, accountId) { rememberScrollState() }
-  val background = if (nextPeriodActive || debtArchiveActive) SolidColor(DebtReviewBackground) else if (calculatorActive) {
+  val background = if (cardPaymentActive) SolidColor(CardPaymentBackground) else if (nextPeriodActive || debtArchiveActive) SolidColor(DebtReviewBackground) else if (calculatorActive) {
    val calculatorBackground = if (screenDark) Color(0xFF151515) else Color(0xFFEEE3CC)
    SolidColor(calculatorBackground)
   } else Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
@@ -373,7 +387,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
    Box(Modifier.fillMaxSize().background(background).padding(padding), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-    if (debtArchiveActive) {
+    if (cardPaymentActive) {
+     FullCardPaymentScreen(screen, subject, snapshot, commitmentPlan.statements, fullCardSource, fullCardDebt, busy, failure,
+      ::back, ::open, returnToCard = {
+       while (screen in cardPaymentScreens && screen != CARD_PAYMENT_OPTIONS) previousPage()
+      }, chooseSource = { from, amount ->
+       fullCardSource = from
+       fullCardDebt = amount
+       open(CARD_PAYMENT_PREVIEW, subject)
+      }, confirm = {
+       submit(F05Command.PayFullCard(drafts.request(), fullCardSource, subject, fullCardDebt, today()))
+      })
+    } else if (debtArchiveActive) {
      DebtArchiveScreen(screen, subject, commitmentPlan, snapshot, drafts, busy,
       failure.ifBlank { commitmentError }, ::back, ::open, showHistory = {
        previousPage()
@@ -532,7 +557,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
           add(CompactAction(if (account.archived) localized("Restaurar cuenta archivada") else localized("Archivar cuenta"), if (account.archived) localized("Restaurar") else localized("Archivar")) { open("archive", account.id) })
           if (!account.archived) {
            add(CompactAction(localized("Comparar con el banco"), localized("Conciliar")) { open("reconcile", account.id) })
-           if (account.kind == "LIABILITY") add(CompactAction(localized("Registrar compra en esta tarjeta"), localized("Compra")) { open("credit", account.id) })
+           if (account.kind == "LIABILITY") {
+            add(CompactAction(localized("Registrar compra en esta tarjeta"), localized("Compra")) { open("credit", account.id) })
+            add(CompactAction(localized("Opciones de pago de tarjeta"), localized("Pagar tarjeta")) { open(CARD_PAYMENT_OPTIONS, account.id) })
+           }
            else {
             add(CompactAction(localized("Registrar gasto en esta cuenta"), localized("Gasto")) { open("expense", account.id) })
             add(CompactAction(localized("Registrar ingreso en esta cuenta"), localized("Ingreso")) { open("income", account.id) })
@@ -727,7 +755,7 @@ private fun OperationDetail.historyTitle() =
    if (!operation.voided && !feeChild && operation.type !in listOf("REFUND", "REVERSAL", "ADJUSTMENT", "DEBT_PAYMENT", "DEBT_ADJUSTMENT", "DEBT_REVERSAL")) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
      if (operation.type in listOf("EXPENSE", "INCOME", "CREDIT_PURCHASE")) CompactRecordAction(localized("Editar")) { open("correct", operation.id) }
-     if (operation.type in listOf("TRANSFER", "FX_TRANSFER", "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT")) CompactRecordAction(localized("Editar")) { open("correctTransfer", operation.id) }
+     if (!operation.fullCardPayment && operation.type in listOf("TRANSFER", "FX_TRANSFER", "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT")) CompactRecordAction(localized("Editar")) { open("correctTransfer", operation.id) }
      CompactRecordAction(localized("Anular")) { open("void", operation.id) }
      if (!operation.previouslyDeducted && operation.type in listOf("EXPENSE", "CREDIT_PURCHASE")) CompactRecordAction(localized("Reembolsar")) { open("refund", operation.id) }
     }

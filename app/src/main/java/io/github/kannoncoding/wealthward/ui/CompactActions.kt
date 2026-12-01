@@ -53,7 +53,7 @@ internal fun MovementActions(open: (String, String) -> Unit) {
         CompactAction(localized("Registrar gasto"), localized("Gasto")) { open("expense", "") },
         CompactAction(localized("Registrar ingreso"), localized("Registrar\ningreso")) { open("income", "") },
         CompactAction(localized("Compra con tarjeta de crédito"), localized("Compra\na crédito")) { open("credit", "") },
-        CompactAction(localized("Pagar tarjeta de crédito"), localized("Pagar\ntarjeta")) { open("payment", "") },
+        CompactAction(localized("Pagar tarjeta de crédito"), localized("Pagar\ntarjeta")) { open(CARD_PAYMENT_OPTIONS, "") },
         CompactAction(localized("Transferencia entre cuentas"), localized("Transferencia\nentre cuentas")) { open("transfer", "") },
         CompactAction(localized("Retirar efectivo"), localized("Retirar\nefectivo")) { open("withdraw", "") },
         CompactAction(localized("Conversión CRC / USD"), localized("Cambio\nCRC / USD")) { open("fx", "") },

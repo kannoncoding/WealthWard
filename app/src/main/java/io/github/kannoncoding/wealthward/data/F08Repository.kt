@@ -181,6 +181,24 @@ class F08Repository(private val db: WealthDatabase) {
         val credit = cutCommitments.f07Rows("statements").map { it.creditStatement() }
             .filter { it.accountId !in hiddenIds }
             .filter { LocalDate.parse(it.cutoffDate) <= cutoff }.groupBy { it.accountId }
+        val operationOrder = allOps.keys.withIndex().associate { (index, id) -> id to index }
+        val fullPaymentByCard = activeOps.filter { it.fullCardPayment && it.destinationId != null }
+            .groupBy { it.destinationId!! }.mapValues { (_, paid) -> paid.maxBy { operationOrder.getValue(it.id) } }
+        val remainingCardDebt = accounts.filter { it.id in fullPaymentByCard }.associate { card ->
+            val balance = sumPostings(card.openingMinor, postingByAccount[card.id].orEmpty())
+            card.id to Math.negateExact(minOf(0L, balance))
+        }.toMutableMap()
+        fun coveredByFullPayment(accountId: String, day: String, operationId: String? = null): Boolean =
+            fullPaymentByCard[accountId]?.let { payment ->
+                (payment.bookedDate ?: payment.date) >= day &&
+                    (operationId == null || operationOrder.getValue(payment.id) > operationOrder.getValue(operationId))
+            } == true
+        fun capCardObligation(accountId: String, pending: Long): Long {
+            val balance = remainingCardDebt[accountId] ?: return pending
+            val applied = minOf(balance, pending)
+            remainingCardDebt[accountId] = balance - applied
+            return applied
+        }
         val creditLinks = currentCommitments.f07Rows("statementPayments").groupBy { it.getString("statementId") }
         val coveredPurchases = mutableSetOf<String>()
         val purchases = activeOps.filter { it.type == "CREDIT_PURCHASE" && !it.previouslyDeducted && it.accountId !in hiddenIds }.groupBy { it.accountId }
@@ -188,10 +206,11 @@ class F08Repository(private val db: WealthDatabase) {
             refunds[id].orEmpty().sumMinor { it.amountMinor }).coerceAtLeast(0)
         credit.forEach { (accountId, statements) ->
             val statement = statements.maxBy { it.cutoffDate }
+            if (coveredByFullPayment(accountId, statement.cutoffDate)) return@forEach
             val due = LocalDate.parse(statement.dueDate)
             val paymentIds = statement.paymentIds + creditLinks[statement.id].orEmpty().map { it.getString("operationId") }
             val payments = completed(paymentIds).filter { it.destinationId == accountId }
-            val pending = (statement.statementMinor - payments.sumMinor { kotlin.math.abs(it.destinationMinor ?: 0L) }).coerceAtLeast(0)
+            val pending = capCardObligation(accountId, (statement.statementMinor - payments.sumMinor { kotlin.math.abs(it.destinationMinor ?: 0L) }).coerceAtLeast(0))
             val statedIds = statement.purchaseIds.toSet()
             val openingId = "opening:$accountId"
             coveredPurchases.addAll(statedIds)
@@ -220,14 +239,21 @@ class F08Repository(private val db: WealthDatabase) {
             }
         }
         purchases.values.flatten().filter { it.id !in coveredPurchases }.forEach { op ->
-            val pending = creditNet(op.id, op.expenseMinor)
+            if (coveredByFullPayment(op.accountId, op.bookedDate ?: op.date, op.id)) return@forEach
+            val pending = capCardObligation(op.accountId, creditNet(op.id, op.expenseMinor))
             if (pending > 0) addObligation("credit:${op.id}", op.merchant.ifBlank { "Compra con tarjeta" },
                 Money(pending, currency(op.accountId)), op.fundingAccountId, null, op.fundingPurposeId,
                 listOf(ProjectionLink(ProjectionSource.MOVEMENT, op.id)))
         }
         accounts.filter { it.kind == "LIABILITY" && it.id !in hiddenIds && it.openingMinor < 0 && "opening:${it.id}" !in coveredPurchases }.forEach { account ->
-            val pending = creditNet("opening:${account.id}", Math.negateExact(account.openingMinor))
+            val pending = if (account.id in fullPaymentByCard) 0L else creditNet("opening:${account.id}", Math.negateExact(account.openingMinor))
             if (pending > 0) issues += "Deuda inicial sin fecha o periodo de financiación: ${account.name}"
+        }
+
+        remainingCardDebt.filterValues { it > 0L }.forEach { (cardId, pending) ->
+            val card = allAccounts.getValue(cardId)
+            addObligation("credit:unallocated:$cardId", card.name, Money(pending, currency(cardId)),
+                null, null, null, listOf(ProjectionLink(ProjectionSource.ACCOUNT, cardId)))
         }
 
         val holds = state.f07Rows("holds").filter { row ->

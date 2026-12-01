@@ -17,6 +17,84 @@ class F05PersistenceTest {
  private fun database() = Room.inMemoryDatabaseBuilder(context,WealthDatabase::class.java).build()
  private suspend fun F05Repository.cash(id:String="a",amount:Long=50000000,currency:Currency=Currency.CRC,kind:String="CASH",product:String=id) = execute(F05Command.CreateAccount("create:$id",id,product,"Account $id",currency,kind,amount,"2026-01-01"))
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Invalid command must fail") } catch (_:DomainFailure) {} }
+ @Test fun fullCardPaymentPaysBookedChargesWithoutInventingPurchasesAndRoundTrips(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash("usd", 60_000, Currency.USD)
+   ledger.cash("card", -20_000, Currency.USD, "LIABILITY")
+   ledger.execute(F05Command.Record("purchase", "card", "CREDIT_PURCHASE", 10_000, day, "Store", "Food"))
+   ledger.execute(F05Command.Reconcile("cut", "card", day, "BOOKED", -42_500, listOf("purchase")))
+   val payment = F05Command.PayFullCard("full", "usd", "card", 42_500, day)
+   fails { ledger.execute(payment.copy(expectedDebtMinor = 30_000)) }
+   ledger.execute(F05Command.ResolveDifference("resolve", "cut", "Bank fee and interest"))
+   fails { ledger.execute(payment.copy(expectedDebtMinor = 30_000)) }
+   ledger.execute(payment)
+   ledger.execute(payment)
+   var snapshot = ledger.snapshot()
+   val operation = snapshot.operations.single { it.fullCardPayment }
+   assertEquals(0L, snapshot.accounts.single { it.id == "card" }.balanceMinor)
+   assertEquals(17_500L, snapshot.accounts.single { it.id == "usd" }.balanceMinor)
+   assertEquals(0L, operation.expenseMinor)
+   assertEquals(12_500L, operation.unallocatedCardPrincipalMinor)
+   assertEquals(mapOf("opening:card" to 20_000L, "purchase" to 10_000L),
+    operation.creditAllocations.associate { it.purchaseId to it.minor })
+   assertEquals(1, snapshot.operations.count { it.type == "CREDIT_PURCHASE" })
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(snapshot, ledger.snapshot())
+   ledger.execute(F05Command.Void("reverse", "full", "Bank payment canceled"))
+   snapshot = ledger.snapshot()
+   assertEquals(-42_500L, snapshot.accounts.single { it.id == "card" }.balanceMinor)
+   assertEquals(60_000L, snapshot.accounts.single { it.id == "usd" }.balanceMinor)
+   assertEquals(0L, snapshot.operations.single { it.id == "purchase" }.settledMinor)
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(snapshot, ledger.snapshot())
+  } finally { db.close() }
+ }
+
+ @Test fun fullCardPaymentRequiresReviewWhenStatementExceedsBookedDebt(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash("usd", 60_000, Currency.USD)
+   ledger.cash("card", -40_000, Currency.USD, "LIABILITY")
+   repo.commitments.execute(F07Command.SaveStatement("save-statement",
+    CreditStatement("statement", "card", day, "2026-11-20", 42_500)))
+   val payment = F05Command.PayFullCard("full", "usd", "card", 40_000, day)
+   fails { ledger.execute(payment) }
+   assertTrue(ledger.snapshot().operations.isEmpty())
+   ledger.execute(F05Command.Reconcile("compare", "card", day, "BOOKED", -40_000, emptyList()))
+   ledger.execute(payment)
+   assertEquals(0L, ledger.snapshot().accounts.single { it.id == "card" }.balanceMinor)
+   assertEquals(0L, repo.commitments.snapshot("2026-11").statements.single().pendingMinor)
+  } finally { db.close() }
+ }
+
+ @Test fun subsequentCardChargesRemainInProjectionAfterAFullPayment(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   val today = java.time.LocalDate.now(BusinessTime.zone)
+   val paymentDate = today.toString()
+   ledger.cash("usd", 60_000, Currency.USD)
+   ledger.cash("card", -20_000, Currency.USD, "LIABILITY")
+   ledger.execute(F05Command.PayFullCard("full", "usd", "card", 20_000, paymentDate))
+   ledger.execute(F05Command.Reconcile("new-fee", "card", paymentDate, "BOOKED", -2_000, emptyList()))
+   ledger.execute(F05Command.ResolveDifference("fee", "new-fee", "Bank fee"))
+   val month = paymentDate.take(7)
+   val pending = F08Repository(db).snapshot(month, today, Currency.USD).lines
+    .single { it.id == "credit:unallocated:card" }
+   assertEquals(2_000L, pending.amount?.minor)
+   ledger.execute(F05Command.PayFullCard("full-again", "usd", "card", 2_000, paymentDate))
+   assertFalse(F08Repository(db).snapshot(month, today, Currency.USD).lines.any { it.id == pending.id })
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(0L, ledger.snapshot().accounts.single { it.id == "card" }.balanceMinor)
+  } finally { db.close() }
+ }
+
  @Test fun hiddenAccountKeepsItsBalanceAndExcludesItFromCashProjection(): Unit = runBlocking {
   val db = database()
   try {

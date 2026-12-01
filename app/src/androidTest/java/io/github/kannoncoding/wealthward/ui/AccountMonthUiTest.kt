@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertIsDisplayed
@@ -223,11 +224,12 @@ class AccountMonthUiTest {
             }
         }
         ui.onNodeWithText("Renta").performClick()
-        ui.onNodeWithText("Música Plus").performClick()
+        ui.onNodeWithContentDescription("Seleccionar todo · Gastos y Suscripciones").performClick()
         val total = ui.onNodeWithText("TOTAL SELECCIONADO")
         val top = total.getUnclippedBoundsInRoot().top
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Fondo de emergencia"))
-        ui.onNodeWithText("Fondo de emergencia").performClick()
+        ui.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Seleccionar todo · Ahorros"))
+        ui.onNodeWithContentDescription("Seleccionar todo · Ahorros").performClick()
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Meta deseada"))
         ui.onNodeWithText("Meta deseada").performClick()
         ui.onNodeWithText("330.000,00").assertIsDisplayed()
@@ -235,6 +237,9 @@ class AccountMonthUiTest {
         org.junit.Assert.assertEquals(top, total.getUnclippedBoundsInRoot().top)
         ui.onNodeWithContentDescription("Ver Oscuro").performClick()
         ui.onNodeWithText("330.000,00").assertIsDisplayed()
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Gastos y Suscripciones"))
+        ui.onNodeWithContentDescription("Deseleccionar todo · Gastos y Suscripciones").performClick()
+        ui.onNodeWithText("100.000,00").assertIsDisplayed()
         ui.onNodeWithText("Limpiar selección").performClick()
         ui.onAllNodes(hasText("0,00")).assertCountEquals(2)
     }

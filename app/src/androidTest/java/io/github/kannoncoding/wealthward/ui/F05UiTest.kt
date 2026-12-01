@@ -274,3 +274,32 @@ class F05UiTest {
   assertEquals(1000000L, result.operations.sumOf { it.expenseMinor })
  }
 }
+
+class FullCardPaymentUiTest {
+ @get:Rule val ui = createComposeRule()
+
+ @Test fun fullPaymentShowsActualAmountAndOffersReviewForEarlierUnresolvedComparison() {
+  val debt = 42_500L
+  val card = AccountDetail("card", "card", "Tarjeta personal", Currency.USD, "LIABILITY",
+   "2026-01-01", false, -debt, 0L, 0L, 0L, emptyList(), null)
+  val source = card.copy(id = "cash", name = "Cuenta USD", kind = "CASH", balanceMinor = 90_000L)
+  val comparison = ReconciliationDetail("bank", card.id, "2026-11-01", "BOOKED", -44_000L,
+   -debt, -1_500L, emptyList(), "DIFFERENCE", "")
+  val ledger = mutableStateOf(F05Snapshot(accounts = listOf(card, source)))
+  var opened = ""
+  ui.setContent {
+   WealthTheme(true) {
+    FullCardPaymentScreen(CARD_PAYMENT_PREVIEW, card.id, ledger.value, emptyList(), source.id, debt,
+     false, "", back = {}, open = { route, _ -> opened = route }, returnToCard = {}, chooseSource = { _, _ -> }, confirm = {})
+   }
+  }
+  ui.onNodeWithText("USD 425.00").assertIsDisplayed()
+  ui.onNodeWithText("USD 0.00").assertIsDisplayed()
+  ui.onNode(hasText("Confirmar pago") and hasClickAction()).assertIsEnabled()
+  ui.runOnIdle { ledger.value = ledger.value.copy(reconciliations = listOf(comparison)) }
+  ui.onNodeWithText("USD 440.00").assertIsDisplayed()
+  ui.onNodeWithText("Confirmar pago").assertDoesNotExist()
+  ui.onNodeWithText("Abrir conciliación").performScrollTo().performClick()
+  ui.runOnIdle { assertEquals(CARD_PAYMENT_REVIEW, opened) }
+ }
+}

@@ -93,6 +93,7 @@ app/src/main/java/io/github/kannoncoding/wealthward/domain/Finance.kt
 app/src/main/java/io/github/kannoncoding/wealthward/domain/F05.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/MonthlySummary.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/NextPeriodScreen.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/FullCardPaymentScreen.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/WealthWardApp.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/F05Forms.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/F05Import.kt
