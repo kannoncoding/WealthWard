@@ -48,8 +48,9 @@ internal fun calculatorItems(
                 monthly -> "Gasto mensual"
                 else -> "Gasto programado"
             }
+            val minor = if (it.linkedCreditPaidMinor > 0) it.pendingMinor else it.confirmedMinor ?: it.expectedMinor
             add(CalculatorItem("expense:${it.templateId}:${it.nominalMonth}:${it.slot}", CalculatorGroup.EXPENSES, it.name, detail,
-                it.currency, CalculatorAmount("", it.confirmedMinor ?: it.expectedMinor)))
+                it.currency, CalculatorAmount("", minor)))
         }
     val installments = commitments.installments.filter { it.nominalMonth == month }.associateBy { it.templateId }
     commitments.debts.forEach { status ->
@@ -58,6 +59,12 @@ internal fun calculatorItems(
         add(CalculatorItem("debt:${debt.id}", CalculatorGroup.DEBTS, debt.name, "Deuda", debt.currency,
             CalculatorAmount("Cuota del mes", installment),
             CalculatorAmount("Saldo pendiente", status.principalMinor)))
+    }
+    ledger.accounts.filter {
+        it.kind == "LIABILITY" && !it.archived && !it.hiddenFromSummary && it.balanceMinor < 0
+    }.forEach { account ->
+        add(CalculatorItem("card:${account.id}", CalculatorGroup.DEBTS, account.name, "Saldo total",
+            account.currency, CalculatorAmount("", BigInteger.valueOf(account.balanceMinor).negate())))
     }
     val accounts = ledger.accounts.associateBy { it.id }
     ledger.funds.filter { !it.archived && it.kind != ReserveFundKind.PROJECT }.forEach { fund ->

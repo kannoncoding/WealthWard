@@ -11,6 +11,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = set("""
 app/src/main/java/io/github/kannoncoding/wealthward/ui/Calculator.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/CreditPurchaseRecurringLink.kt
+app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/CalculatorUiTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/CalculatorData.kt
 app/src/test/java/io/github/kannoncoding/wealthward/ui/CalculatorTest.kt
 app/src/main/res/drawable/ic_calculator_back.xml

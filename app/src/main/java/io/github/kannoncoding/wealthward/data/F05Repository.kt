@@ -216,7 +216,12 @@ class F05Repository(private val db: WealthDatabase) {
     if(state.find("accounts",a.id)==null) state.appendRow("accounts",m)
     m.put("archived",c.archived)
    }
-   is F05Command.Record -> record(c,state)
+   is F05Command.Record -> {
+    if (c.linkedOccurrenceId != null || c.linkedOccurrenceMinor != null) {
+     F06Repository(db).linkCreditPurchase(state, c, account(c.accountId, state).currency, state.list("operations").map(::operation))
+    }
+    record(c,state)
+   }
    is F05Command.EditFund -> state.editReserveFund(c.fundId,c.details,snapshot(state).accounts)
    is F05Command.ArchiveFund -> state.archiveReserveFund(c.fundId)
    is F05Command.PayFullCard -> payFullCard(c,state)
@@ -899,7 +904,7 @@ internal fun canonicalLedgerCommand(value: Any?): Any = when(value) {
      "confirmedReserveUses" -> if ((fieldValue as List<*>).isNotEmpty()) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "creditAllocations" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "hiddenFromSummary" -> if (fieldValue != null && (value is F05Command.EditAccount || fieldValue == true)) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
-     "cashSubtype", "customTypeName" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
+     "cashSubtype", "customTypeName", "linkedOccurrenceId", "linkedOccurrenceMinor" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      else -> put(field.name, canonicalLedgerCommand(fieldValue))
     }
    }

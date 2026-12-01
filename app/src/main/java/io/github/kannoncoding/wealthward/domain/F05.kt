@@ -101,7 +101,7 @@ sealed interface F05Command {
   val hiddenFromSummary: Boolean? = null,
  ): F05Command
  data class ArchiveAccount(override val requestId: String, val accountId: String, val archived: Boolean = true): F05Command
- data class Record(override val requestId: String, val accountId: String, val type: String, val amountMinor: Long, val date: String, val merchant: String, val category: String, val notes: String = "", val splits: List<ExpenseSplit> = emptyList(), val bookedDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val previouslyDeducted: Boolean = false, val confirmedReserveUses: List<ConfirmedReserveUse> = emptyList()): F05Command
+ data class Record(override val requestId: String, val accountId: String, val type: String, val amountMinor: Long, val date: String, val merchant: String, val category: String, val notes: String = "", val splits: List<ExpenseSplit> = emptyList(), val bookedDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val previouslyDeducted: Boolean = false, val confirmedReserveUses: List<ConfirmedReserveUse> = emptyList(), val linkedOccurrenceId: String? = null, val linkedOccurrenceMinor: Long? = null): F05Command
  data class EditFund(override val requestId: String, val fundId: String, val details: ReserveFundDetails): F05Command
  data class ArchiveFund(override val requestId: String, val fundId: String): F05Command
  data class Correct(override val requestId: String, val operationId: String, val replacement: Record, val reason: String): F05Command

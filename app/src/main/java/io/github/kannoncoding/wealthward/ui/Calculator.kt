@@ -46,7 +46,7 @@ import java.time.format.DateTimeFormatter
 internal enum class CalculatorMode(val label: String, val detail: String, val group: CalculatorGroup? = null) {
     ALL("Calcular todo", "Gastos, deudas y ahorros"),
     EXPENSES("Calcular Gastos y Apps", "Gastos y suscripciones del mes", CalculatorGroup.EXPENSES),
-    DEBTS("Calcular Deudas", "Cuotas y saldos de préstamos", CalculatorGroup.DEBTS),
+    DEBTS("Calcular Deudas", "Cuotas, saldos de préstamos y tarjetas", CalculatorGroup.DEBTS),
     SAVINGS("Calcular Ahorros", "Reservas y metas de ahorro", CalculatorGroup.SAVINGS),
 }
 
@@ -201,35 +201,26 @@ private fun CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
     ) {
-        val visibleGroups = if (mode.group == null) CalculatorGroup.entries else listOf(mode.group)
+        if (mode == CalculatorMode.ALL) {
+            item(key = "all-categories") {
+                CalculatorGroupSelection(
+                    title = "Todas las categorías",
+                    ids = items.map { it.id }.toSet(),
+                    selected = selected,
+                    ready = ready,
+                    update = { checked = ArrayList(it) },
+                )
+            }
+        }
+        val visibleGroups = mode.group?.let(::listOf)
+            ?: listOf(CalculatorGroup.DEBTS, CalculatorGroup.EXPENSES, CalculatorGroup.SAVINGS)
         visibleGroups.forEachIndexed { index, group ->
             val rows = groups[group].orEmpty()
-            val ids = rows.map { it.id }.toSet()
-            val allSelected = ids.isNotEmpty() && selected.containsAll(ids)
             item(key = group.name) {
-                val palette = LocalPalette.current
-                val label = localized(if (allSelected) "Deseleccionar todo" else "Seleccionar todo")
-                val outline = if (palette.base == calculatorInk) Color(0xFF6E675D) else Color(0xFF8B806C)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (index > 0) CalculatorClasp()
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val actionWidth = minOf(150.dp, maxWidth * (150f / 358f))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            CalculatorText(localized(group.label), 16, palette.ink, Modifier.weight(1f), FontWeight.Bold)
-                            Box(
-                                Modifier.width(actionWidth).heightIn(min = 44.dp)
-                                    .calculatorPanel(22, palette.panel, outline)
-                                    .semantics { contentDescription = "$label · ${localized(group.label)}" }
-                                    .clickable(enabled = ready && ids.isNotEmpty(), role = Role.Button) {
-                                        checked = ArrayList(if (allSelected) selected - ids else selected + ids)
-                                    }.padding(horizontal = 9.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CalculatorText(label, 12, palette.ink.copy(alpha = if (ready && ids.isNotEmpty()) 1f else .5f),
-                                    weight = FontWeight.SemiBold, align = TextAlign.Center)
-                            }
-                        }
+                    CalculatorGroupSelection(group.label, rows.map { it.id }.toSet(), selected, ready) {
+                        checked = ArrayList(it)
                     }
                 }
             }
@@ -250,7 +241,50 @@ private fun CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem
 }
 
 @Composable
+private fun CalculatorGroupSelection(
+    title: String,
+    ids: Set<String>,
+    selected: Set<String>,
+    ready: Boolean,
+    update: (Set<String>) -> Unit,
+) {
+    val p = LocalPalette.current
+    val enabled = ready && ids.isNotEmpty()
+    val allSelected = ids.isNotEmpty() && selected.containsAll(ids)
+    val label = localized(if (allSelected) "Deseleccionar todo" else "Seleccionar todo")
+    val heading = localized(title)
+    val outline = if (p.base == calculatorInk) Color(0xFF6E675D) else Color(0xFF8B806C)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val actionWidth = minOf(150.dp, maxWidth * (150f / 358f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CalculatorText(heading, 16, p.ink, Modifier.weight(1f), FontWeight.Bold)
+            Box(
+                Modifier.width(actionWidth).heightIn(min = 44.dp)
+                    .calculatorPanel(22, p.panel, outline)
+                    .semantics { contentDescription = "$label · $heading" }
+                    .clickable(enabled = enabled, role = Role.Button) {
+                        update(if (allSelected) selected - ids else selected + ids)
+                    }.padding(horizontal = 9.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CalculatorText(label, 12, p.ink.copy(alpha = if (enabled) 1f else .5f),
+                    weight = FontWeight.SemiBold, align = TextAlign.Center)
+            }
+        }
+    }
+}
+
+private fun calculatorCardButtonFill(dark: Boolean) =
+    if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF)
+
+private fun calculatorCardButtonOutline(dark: Boolean) =
+    if (dark) Color(0xFF746C5D) else Color(0xFF8A7E68)
+
+@Composable
 private fun CalculatorTotals(totals: Map<Currency, BigInteger>, clear: () -> Unit) {
+    val p = LocalPalette.current
+    val dark = p.base == calculatorInk
     val line = Color(0xFFE0CDA6)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 145.dp)
@@ -258,9 +292,14 @@ private fun CalculatorTotals(totals: Map<Currency, BigInteger>, clear: () -> Uni
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
             CalculatorText(localized("TOTAL SELECCIONADO"), 11, calculatorInk, Modifier.weight(1f), FontWeight.Bold)
-            CalculatorText(localized("Limpiar selección"), 12, calculatorTeal,
-                Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = clear)
-                    .widthIn(min = 148.dp).padding(horizontal = 14.dp, vertical = 14.dp), FontWeight.SemiBold)
+            Box(
+                Modifier.widthIn(min = 138.dp).heightIn(min = 44.dp)
+                    .calculatorPanel(13, calculatorCardButtonFill(dark), calculatorCardButtonOutline(dark))
+                    .clickable(role = Role.Button, onClick = clear).padding(horizontal = 9.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CalculatorText(localized("Limpiar selección"), 12, p.ink, weight = FontWeight.SemiBold)
+            }
         }
         HorizontalDivider(color = line)
         Row(Modifier.fillMaxWidth().padding(top = 11.dp).height(IntrinsicSize.Min)) {
@@ -323,13 +362,17 @@ private fun CalculatorRow(
             ) {
                 listOf(item.primary, alternative).forEachIndexed { index, option ->
                     val active = (index == 1) == useAlternative
-                    val fill = when {
-                        !active -> p.base
-                        dark -> Color(0xFF183B36)
-                        else -> Color(0xFFD4E5DD)
+                    val fill = if (item.group == CalculatorGroup.DEBTS) calculatorCardButtonFill(dark)
+                        else if (!active) p.base
+                        else if (dark) Color(0xFF183B36)
+                        else Color(0xFFD4E5DD)
+                    val outline = when {
+                        item.group != CalculatorGroup.DEBTS -> p.divider
+                        active -> p.accent
+                        else -> calculatorCardButtonOutline(dark)
                     }
                     Column(
-                        Modifier.weight(1f).heightIn(min = 44.dp).calculatorPanel(10, fill, p.divider)
+                        Modifier.weight(1f).heightIn(min = 44.dp).calculatorPanel(10, fill, outline)
                             .selectable(active, role = Role.RadioButton) { chooseAlternative(index == 1) }
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),

@@ -1,5 +1,6 @@
 package io.github.kannoncoding.wealthward.ui
 
+import io.github.kannoncoding.wealthward.domain.AccountDetail
 import io.github.kannoncoding.wealthward.domain.Currency
 import io.github.kannoncoding.wealthward.domain.F05Snapshot
 import io.github.kannoncoding.wealthward.domain.F06Snapshot
@@ -8,9 +9,37 @@ import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.PlannedOccurrence
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalculatorTest {
+    @Test fun cardDebtsUseVisiblePostedBalancesOnceInTheirOwnCurrency() {
+        val crc = card("crc", Currency.CRC, -15000000)
+        val usd = card("usd", Currency.USD, -7500).copy(heldMinor = 2500)
+        val ledger = F05Snapshot(accounts = listOf(
+            crc, usd, crc,
+            crc.copy(id = "hidden", hiddenFromSummary = true),
+            crc.copy(id = "archived", archived = true),
+            crc.copy(id = "paid", balanceMinor = 0),
+            crc.copy(id = "overpaid", balanceMinor = 1000),
+            crc.copy(id = "cash", kind = "CASH"),
+            crc.copy(id = "term", kind = "TERM_DEBT"),
+        ))
+        val items = calculatorItems("2026-11", ledger, F06Snapshot(), F07Snapshot())
+        val selected = items.map { it.id }.toSet()
+
+        assertEquals(listOf("card:crc", "card:usd"), items.map { it.id })
+        items.forEach {
+            assertEquals(CalculatorGroup.DEBTS, it.group)
+            assertEquals("Saldo total", it.detail)
+            assertNull(it.alternative)
+        }
+        assertEquals(mapOf(Currency.CRC to BigInteger.valueOf(15000000), Currency.USD to BigInteger.valueOf(7500)),
+            calculatorTotal(items, selected, selected))
+        assertEquals(mapOf(Currency.USD to BigInteger.valueOf(7500)),
+            calculatorTotal(items, setOf("card:usd"), emptySet()))
+    }
+
     @Test fun totalsKeepCurrenciesSeparateAndUseOneAmountPerSelectedItem() {
         val loan = CalculatorItem("loan", CalculatorGroup.DEBTS, "Loan", "Debt", Currency.CRC,
             CalculatorAmount("Installment", 8500), CalculatorAmount("Balance", 62000))
@@ -41,6 +70,25 @@ class CalculatorTest {
         assertEquals(2, items.size)
         assertEquals(BigInteger.valueOf(75), calculatorTotal(items, items.map { it.id }.toSet(), emptySet())[Currency.CRC])
     }
+
+    @Test fun expensesAlreadyLinkedToCardChargesOnlyAddTheRemainingPersonalAmount() {
+        val linked = expense("linked", slot = 0).copy(
+            confirmedMinor = 5000, paidMinor = 3500, pendingMinor = 1500, shared = true,
+            paymentTotalMinor = 10000, paymentPendingMinor = 3000, linkedCreditPaidMinor = 7000,
+        )
+        val items = calculatorItems("2026-11", F05Snapshot(accounts = listOf(card("crc", Currency.CRC, -7000))),
+            F06Snapshot(occurrences = listOf(linked)), F07Snapshot())
+
+        assertEquals(mapOf(Currency.CRC to BigInteger.valueOf(8500)),
+            calculatorTotal(items, items.map { it.id }.toSet(), emptySet()))
+    }
+
+    private fun card(id: String, currency: Currency, balance: Long) = AccountDetail(
+        id = id, productId = "product:$id", name = "Card $id", currency = currency,
+        kind = "LIABILITY", openingDate = null, archived = false, balanceMinor = balance,
+        reservedMinor = 0, unassignedMinor = 0, heldMinor = 0, reserves = emptyList(),
+        lastReconciliation = null,
+    )
 
     private fun expense(id: String, slot: Int) = PlannedOccurrence(
         id = id, templateId = "shared-expense", templateVersion = 1, nominalMonth = "2026-11", slot = slot,

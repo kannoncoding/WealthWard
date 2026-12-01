@@ -1,0 +1,70 @@
+package io.github.kannoncoding.wealthward.ui
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import io.github.kannoncoding.wealthward.domain.Currency
+import org.junit.Rule
+import org.junit.Test
+
+class CalculatorUiTest {
+    @get:Rule val ui = createComposeRule()
+
+    @Test fun debtsSelectCardsIndividuallyOrTogetherAndKeepLoanAlternatives() {
+        show(CalculatorMode.DEBTS, dark = false)
+        val visa = ui.onNodeWithText("Visa CRC")
+
+        visa.assertIsOff().performClick().assertIsOn()
+        ui.onNodeWithText("150,00").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Seleccionar todo · Deudas y Préstamos").performClick()
+        ui.onNodeWithText("185,00").assertIsDisplayed()
+        ui.onNodeWithText("75,00").assertIsDisplayed()
+
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Saldo pendiente"))
+        ui.onNodeWithText("Saldo pendiente").performClick().assertIsSelected()
+        ui.onNodeWithText("430,00").assertIsDisplayed()
+
+        ui.onNodeWithText("Limpiar selección").performClick()
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Visa CRC"))
+        visa.assertIsOff()
+    }
+
+    @Test fun calculateAllSelectsBothCurrenciesAndAllowsDeselectingOnlyDebts() {
+        show(CalculatorMode.ALL, dark = true)
+
+        ui.onNodeWithContentDescription("Seleccionar todo · Todas las categorías").performClick()
+        ui.onNodeWithText("195,00").assertIsDisplayed()
+        ui.onNodeWithText("75,00").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Deseleccionar todo · Deudas y Préstamos").performClick()
+        ui.onNodeWithText("10,00").assertIsDisplayed()
+        ui.onNodeWithText("0,00").assertIsDisplayed()
+        ui.onNodeWithText("Visa CRC").assertIsOff()
+    }
+
+    private fun show(mode: CalculatorMode, dark: Boolean) {
+        val items = listOf(
+            CalculatorItem("card:visa", CalculatorGroup.DEBTS, "Visa CRC", "Saldo total",
+                Currency.CRC, CalculatorAmount("", 15000)),
+            CalculatorItem("card:mc", CalculatorGroup.DEBTS, "Mastercard USD", "Saldo total",
+                Currency.USD, CalculatorAmount("", 7500)),
+            CalculatorItem("debt:loan", CalculatorGroup.DEBTS, "Préstamo personal", "Deuda",
+                Currency.CRC, CalculatorAmount("Cuota del mes", 3500), CalculatorAmount("Saldo pendiente", 28000)),
+            CalculatorItem("expense:service", CalculatorGroup.EXPENSES, "Servicio", "Gasto mensual",
+                Currency.CRC, CalculatorAmount("", 1000)),
+        )
+        ui.setContent {
+            WealthTheme(dark) {
+                CalculatorScreen("2026-11", mode, items, ready = true, isDark = dark,
+                    onBack = {}, onMode = {}, onToggleAppearance = {})
+            }
+        }
+    }
+}

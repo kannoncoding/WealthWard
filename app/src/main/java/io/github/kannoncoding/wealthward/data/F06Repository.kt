@@ -372,10 +372,29 @@ class F06Repository(private val db:WealthDatabase) {
  }
  private fun findOccurrence(p:JSONObject,id:String)=p.rows("occurrences").find { it.getString("id")==id && !it.optBoolean("suppressed") } ?: fail("Unknown occurrence")
  private fun net(id:String,ops:List<OperationDetail>):Long { val o=ops.find { it.id==id } ?: return 0; if(o.voided) { return ops.filter { it.originalId==id && it.type in setOf("INCOME","EXPENSE","CREDIT_PURCHASE") }.map { net(it.id,ops) }.let(::checkedSum) }; return (if(o.type in setOf("EXPENSE","CREDIT_PURCHASE")) o.expenseMinor else o.amountMinor)-o.refundedMinor }
+ internal fun linkCreditPurchase(state: JSONObject, command: F05Command.Record, accountCurrency: String, operations: List<OperationDetail>) {
+  val id = command.linkedOccurrenceId
+  val amount = command.linkedOccurrenceMinor
+  if (id == null && amount == null) return
+  if (id == null || amount == null || command.type != "CREDIT_PURCHASE" ||
+      command.previouslyDeducted || amount <= 0 || command.amountMinor == Long.MIN_VALUE || amount > kotlin.math.abs(command.amountMinor))
+   fail("Choose a valid amount to apply to the recurring expense.")
+  val planning = planning(state)
+  val row = findOccurrence(planning, id)
+  val occurrence = occurrence(planning, row, operations)
+  if (occurrence.nature !in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION) ||
+      occurrence.currency.name != accountCurrency || occurrence.nominalMonth != YearMonth.from(LocalDate.parse(command.date)).toString() ||
+      amount > occurrence.paymentPendingMinor)
+   fail("The recurring expense changed. Review the amount and try again.")
+  val caps = row.optJSONObject("creditApplications") ?: JSONObject().also { row.put("creditApplications", it) }
+  caps.put(command.requestId, amount)
+  row.getJSONArray("paymentIds").put(command.requestId)
+ }
+
  private fun occurrence(p: JSONObject, o: JSONObject, ops: List<OperationDetail>): PlannedOccurrence {
   val ids = o.getJSONArray("paymentIds").strings()
   val prior = previouslyDeductedPayments(o)
-  val grossPaid = Math.addExact(checkedSum(ids.map { net(it, ops) }), checkedSum(prior.map { it.getLong("minor") }))
+  val grossPaid = Math.addExact(checkedSum(ids.map { id -> net(id, ops).let { paid -> creditApplication(o, id)?.let { minOf(it, paid) } ?: paid } }), checkedSum(prior.map { it.getLong("minor") }))
   val currency = Currency.valueOf(o.getString("currency"))
   val expected = o.getLong("expectedMinor")
   val confirmed = o.f07OptionalLong("confirmedMinor")
@@ -396,12 +415,15 @@ class F06Repository(private val db:WealthDatabase) {
    confirmedAmounts = o.optJSONArray("confirmedAmounts")?.let { amounts ->
     List(amounts.length()) { amounts.getLong(it) }
    } ?: listOfNotNull(confirmed?.let { grossTotal }),
-   salaryRevisionId = o.f07Text("salaryRevisionId"))
+   salaryRevisionId = o.f07Text("salaryRevisionId"), linkedCreditPaidMinor = checkedSum(ids.mapNotNull { id -> creditApplication(o, id)?.let { minOf(it, net(id, ops)) } }))
  }
  companion object {
   internal fun empty()=obj("payloadVersion" to 1,"plans" to JSONArray(),"templates" to JSONArray(),"salaries" to JSONArray(),"opened" to JSONArray(),"occurrences" to JSONArray(),"reminders" to obj("enabled" to false,"daysBefore" to 1,"hour" to 9))
  }
 }
+internal fun creditApplication(row: JSONObject, purchaseId: String): Long? =
+ row.optJSONObject("creditApplications")?.f07OptionalLong(purchaseId)
+
 private fun fail(message:String):Nothing=throw DomainFailure.Invalid(message)
 private fun positive(v:Long) { if(v<=0) fail("Amount must be positive") }
 private fun obj(vararg fields:Pair<String,Any?>)=JSONObject().apply { fields.forEach { put(it.first,it.second ?: JSONObject.NULL) } }
@@ -512,6 +534,11 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
    }
   }
   ref(o.nullText("suggestedAccountId"),currency,nature in setOf(PlanNature.FIXED,PlanNature.SUBSCRIPTION))
+  val creditApplications = if (o.has("creditApplications"))
+   o.optJSONObject("creditApplications") ?: fail("Invalid credit application") else null
+  val payments = o.getJSONArray("paymentIds").strings()
+  if (creditApplications?.keys()?.asSequence()?.any { it !in payments } == true)
+   fail("Missing credit application purchase")
   var netPaid=java.math.BigInteger.ZERO
   o.getJSONArray("paymentIds").strings().forEach { payment ->
    if(!links.add(payment)) fail("Payment belongs to more than one obligation")
@@ -521,7 +548,17 @@ internal fun validatePlanningRestore(state:JSONObject,accounts:List<AccountEntit
    // A corrected payment must retain currency and financial nature throughout its replacement chain.
    fun replacements(parent:String):List<JSONObject> = operations.filter { !it.isNull("originalId") && it.getString("originalId")==parent && it.getString("type") in setOf("INCOME","EXPENSE","CREDIT_PURCHASE") }.flatMap { listOf(it)+replacements(it.getString("id")) }
    val family=listOf(op)+replacements(payment); family.drop(1).forEach { if(!links.add(it.getString("id"))) fail("Replacement allocated more than once") }
-   family.forEach { r -> if(!r.getBoolean("voided")) netPaid=netPaid.add(java.math.BigInteger.valueOf(integer(r,if(r.getString("type") in setOf("EXPENSE","CREDIT_PURCHASE")) "expenseMinor" else "amountMinor"))).subtract(java.math.BigInteger.valueOf(integer(r,"refundedMinor"))) }
+   val cap = creditApplications?.takeIf { it.has(payment) }?.let { integer(it, payment) }
+   if (cap != null && (nature !in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION) ||
+       op.getString("type") != "CREDIT_PURCHASE" || family.any { it.optBoolean("previouslyDeducted") } ||
+       YearMonth.from(LocalDate.parse(op.getString("date"))).toString() != o.getString("nominalMonth") ||
+       cap <= 0 || cap > integer(op, "expenseMinor"))) fail("Invalid credit application")
+   val familyNet = family.filterNot { it.getBoolean("voided") }.fold(java.math.BigInteger.ZERO) { total, entry ->
+    val amountKey = if (entry.getString("type") in setOf("EXPENSE", "CREDIT_PURCHASE")) "expenseMinor" else "amountMinor"
+    total.add(java.math.BigInteger.valueOf(integer(entry, amountKey)))
+     .subtract(java.math.BigInteger.valueOf(integer(entry, "refundedMinor")))
+   }
+   netPaid = netPaid.add(cap?.let { familyNet.min(java.math.BigInteger.valueOf(it)) } ?: familyNet)
    replacements(payment).forEach { r -> if(r.getString("type")!=op.getString("type") || accounts.none { it.id==r.getString("accountId") && it.currency==currency.name }) fail("Correction changes linked payment nature or currency") }
   }
   if (!o.isNull("additionalPreviouslyDeducted") && o.isNull("previouslyDeducted")) fail("Missing original confirmation")

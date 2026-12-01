@@ -17,6 +17,36 @@ class F06PersistenceTest {
  private suspend fun F05Repository.cash(amount:Long=50000000,id:String="cash",currency:Currency=Currency.CRC,kind:String="CASH") { execute(F05Command.CreateAccount("create:$id",id,id,"Account $id",currency,kind,amount,"2026-01-01")) }
  private fun bill(id:String="bill",minor:Long=2500000,month:String="2027-01",frequency:Recurrence=Recurrence.MONTHLY)=RecurringTemplate(id,1,"Service $id","Essentials",PlanNature.FIXED,minor,Currency.CRC,month,frequency,31,suggestedAccountId="cash")
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Expected invalid command") } catch (_:DomainFailure) {} }
+ @Test fun creditPurchaseAppliesOnlySelectedAmountAndRefundReopensExpense(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   repo.workspace.cash(0L, "card", kind = "LIABILITY")
+   repo.workspace.cash(0L, "usd", Currency.USD, "LIABILITY")
+   val month = "2027-01"
+   repo.planning.execute(F06Command.SaveTemplate("template", bill(minor = 25_000L, month = month)))
+   repo.planning.execute(F06Command.OpenPeriod("open", month))
+   suspend fun expense() = repo.planning.snapshot(month).occurrences.single { it.nominalMonth == month }
+   val purchase = F05Command.Record("purchase", "card", "CREDIT_PURCHASE", 30_000L, "2027-01-04",
+    "Market", "Food", linkedOccurrenceId = expense().id, linkedOccurrenceMinor = 20_000L)
+   fails { repo.workspace.execute(purchase.copy(linkedOccurrenceMinor = 26_000L)) }
+   fails { repo.workspace.execute(purchase.copy(accountId = "usd")) }
+   assertTrue(repo.workspace.snapshot().operations.isEmpty())
+   repo.workspace.execute(purchase)
+   repo.workspace.execute(purchase)
+   assertEquals(5_000L, expense().paymentPendingMinor)
+   assertEquals(20_000L, expense().linkedCreditPaidMinor)
+   val balances = repo.workspace.snapshot().accounts.associate { it.id to it.balanceMinor }
+   assertEquals(50_000_000L, balances.getValue("cash"))
+   assertEquals(-30_000L, balances.getValue("card"))
+   repo.workspace.execute(F05Command.Refund("refund", "purchase", 15_000L, "2027-01-05", "Partial return"))
+   assertEquals(10_000L, expense().paymentPendingMinor)
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(10_000L, expense().paymentPendingMinor)
+  } finally { db.close() }
+ }
+
  @Test fun preparedDebtUsesNextInstallmentAndKeepsRealPostingDate(): Unit = runBlocking {
   val db = database()
   try {

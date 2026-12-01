@@ -113,7 +113,13 @@ class F08Repository(private val db: WealthDatabase) {
             val expected = if (useEstimate) scheduled else row.f07OptionalLong("confirmedMinor") ?: scheduled
             val priorAmount = previouslyDeductedPayments(row)
                 .filter { LocalDate.parse(it.getString("date")) <= cutoff }.sumMinor { it.getLong("minor") }
-            val covered = linked.fold(priorAmount) { sum, op -> Math.addExact(sum, (if (op.type in setOf("EXPENSE", "CREDIT_PURCHASE")) op.expenseMinor else op.amountMinor) - refunds[op.id].orEmpty().sumMinor { it.amountMinor }) }
+            val covered = ids.fold(priorAmount) { sum, id ->
+                val paid = completed(listOf(id)).sumMinor { op ->
+                    (if (op.type in setOf("EXPENSE", "CREDIT_PURCHASE")) op.expenseMinor else op.amountMinor) -
+                        refunds[op.id].orEmpty().sumMinor { it.amountMinor }
+                }
+                Math.addExact(sum, creditApplication(row, id)?.let { minOf(it, paid) } ?: paid)
+            }
             groups += BudgetOccurrence(row.getString("id"), row.getString("name"), row.getString("group"),
                 PlanNature.valueOf(row.getString("nature")), Currency.valueOf(row.getString("currency")),
                 LocalDate.parse(row.getString("dueDate")), scheduled, (expected - ownShareOfPayment(covered, expected, paymentTotal(row, occurrenceTemplate(planState, row), useEstimate))).coerceAtLeast(0),

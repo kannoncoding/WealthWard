@@ -135,7 +135,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  }
 }
 
-@Composable internal fun F05Form(action: String, subject: String, snapshot: F05Snapshot, draft: Drafts, busy: Boolean, onError: (String) -> Unit, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: suspend (List<ImportRow>) -> List<ImportIssue>) {
+@Composable internal fun F05Form(action: String, subject: String, snapshot: F05Snapshot, draft: Drafts, busy: Boolean, onError: (String) -> Unit, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: suspend (List<ImportRow>) -> List<ImportIssue>, plan: F06Snapshot = F06Snapshot()) {
  val f = Fields(draft, busy)
  val active = snapshot.accounts.filter { !it.archived }
  val cash = active.filter { it.kind != "LIABILITY" }
@@ -147,6 +147,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  var pendingExpense by remember(action, subject) { mutableStateOf<Pair<F05Command, List<ReserveUsePreview>>?>(null) }
  var command: (() -> F05Command)? = null
  var saveLabel = localized("Guardar")
+ var readyToSave = true
  when (action) {
   "account" -> {
    f.text("name", localized("Nombre de la cuenta"))
@@ -335,6 +336,15 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     Text(localized("Total del desglose: ") + total?.let { decimal(it) }.orEmpty())
    }
    if (action == "correct") { InfoCard(localized("El original se conserva"), localized("Se registra una corrección con trazabilidad. Las conciliaciones afectadas deberán revisarse otra vez."), 3); f.text("reason", localized("Motivo de la corrección"), lines = 2) }
+   val recurringLink = if (action == "credit" && !alreadyDeducted && current != null) {
+    val purchaseMinor = runCatching { kotlin.math.abs(f.amount(signed = true)) }.getOrNull()
+    val month = runCatching { java.time.YearMonth.from(LocalDate.parse(f.date())).toString() }.getOrNull()
+    val link = CreditPurchaseRecurringLink(f, plan, current.currency, month, purchaseMinor)
+    link.Show()
+    saveLabel = localized("Confirmar compra")
+    readyToSave = link.canConfirm
+    link
+   } else null
    command = {
     require(account.isNotBlank()) { localized("Selecciona una cuenta elegible.") }
     val amount = f.amount(default = operation?.let { decimal(it.amountMinor) }.orEmpty(), allowZero = alreadyDeducted, signed = true)
@@ -353,7 +363,8 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
      require(splits.reserveTotal(purpose) <= balance) { localized("El importe supera el saldo reservado.") }
      ConfirmedReserveUse(purpose, balance)
     } else emptyList()
-    val request = F05Command.Record(if (action == "correct") draft.request() + ":replacement" else draft.request(), account, type, amount, f.date(default = operation?.date ?: today()), f.required("merchant", localized("comercio u origen"), operation?.merchant.orEmpty()), category, f.value("notes", operation?.notes.orEmpty()), splits, operation?.bookedDate?.takeIf { it != operation.date }, funding.ifBlank { null }, fundingPurpose.ifBlank { null }, previouslyDeducted = alreadyDeducted, confirmedReserveUses = confirmed)
+    val request = F05Command.Record(if (action == "correct") draft.request() + ":replacement" else draft.request(), account, type, amount, f.date(default = operation?.date ?: today()), f.required("merchant", localized("comercio u origen"), operation?.merchant.orEmpty()), category, f.value("notes", operation?.notes.orEmpty()), splits, operation?.bookedDate?.takeIf { it != operation.date }, funding.ifBlank { null }, fundingPurpose.ifBlank { null }, previouslyDeducted = alreadyDeducted, confirmedReserveUses = confirmed,
+     linkedOccurrenceId = recurringLink?.occurrenceId, linkedOccurrenceMinor = recurringLink?.appliedMinor)
     if (action == "correct") F05Command.Correct(draft.request(), subject, request, f.required("reason", localized("motivo"))) else request
    }
   }
@@ -595,7 +606,11 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     pendingExpense = value to uses
    } else onSubmit(value)
   } catch (e: Exception) { onError(userError(e)) }
- }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (busy) localized("Guardando…") else saveLabel) }
+ }, enabled = !busy && readyToSave, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+  colors = if (action == "credit") ButtonDefaults.buttonColors(
+   containerColor = Turquoise, contentColor = androidx.compose.ui.graphics.Color(0xFF161616)
+  ) else ButtonDefaults.buttonColors()
+ ) { Text(if (busy) localized("Guardando…") else saveLabel) }
  pendingExpense?.let { (value, uses) ->
   val expense = if (value is F05Command.Correct) value.replacement else value as F05Command.Record
   val account = snapshot.accounts.first { it.id == expense.accountId }
