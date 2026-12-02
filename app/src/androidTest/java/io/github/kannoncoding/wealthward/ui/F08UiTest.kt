@@ -102,12 +102,12 @@ class F08UiTest {
     }
    }
   }
-  ui.onNodeWithText("Saldo disponible").assertIsDisplayed()
-  ui.onNodeWithText("CRC 600.00").assertIsDisplayed()
-  ui.onAllNodesWithText("Facturas")[0].assertIsDisplayed()
-  ui.onNodeWithText("CRC 100.00").assertIsDisplayed()
-  ui.onNodeWithText("Restante por pagar").performScrollTo().assertIsDisplayed()
-  assertEquals(3, ui.onAllNodesWithText("CRC 200.00").fetchSemanticsNodes().size)
+  ui.onNodeWithText("Sobrante después de pagos").assertIsDisplayed()
+  ui.onAllNodesWithText("₡600")[0].assertIsDisplayed()
+  ui.onNodeWithText("Saldo en cuentas").assertIsDisplayed()
+  ui.onNodeWithText("₡800").assertIsDisplayed()
+  ui.onNodeWithText("Próximamente").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Factura de prueba · 4 oct · ₡200").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Pronóstico de cierre").assertDoesNotExist()
  }
 

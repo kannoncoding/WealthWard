@@ -277,11 +277,12 @@ private fun occurrenceActions(
  }
 }
 
-@Composable internal fun F06Form(action:String, subject:String, month:String, snapshot:F06Snapshot, ledger:F05Snapshot, draft:Drafts, busy:Boolean, onError:(String)->Unit, onSubmit:(F06Command)->Unit, onCancel:()->Unit) {
+@Composable internal fun F06Form(action:String, subject:String, month:String, snapshot:F06Snapshot, ledger:F05Snapshot, draft:Drafts, busy:Boolean, onError:(String)->Unit, onSubmit:(F06Command)->Unit, onCancel:()->Unit, reviewPayment: Boolean = false) {
  val f=Fields(draft,busy)
  val cash=ledger.accounts.filter { !it.archived && it.kind!="LIABILITY" }
  var command:(()->F06Command)?=null
  val occurrence=snapshot.occurrences.find { it.id==subject }
+ var paymentToReview by remember(draft.scope) { mutableStateOf<F06Command?>(null) }
  when(action) {
   "f06salary" -> {
    Text(localized("Solo una recepción confirmada modifica el saldo."))
@@ -344,36 +345,66 @@ private fun occurrenceActions(
   }
   "f06template" -> {
    val old=snapshot.templates.filter { it.id==subject }.maxByOrNull { it.version }
-   f.text("name",localized("Nombre de la obligación"),old?.name.orEmpty()); f.text("group",localized("Grupo visual personalizado"),old?.group ?: "Hogar")
-   val nature=f.choice("nature",localized("Tipo financiero"),listOf(PlanNature.FIXED,PlanNature.SUBSCRIPTION).map { it.name to natureName(it) },old?.nature?.name ?: subject.takeIf { it in listOf("FIXED","SUBSCRIPTION") }.orEmpty())
+   var moreOptions by rememberSaveable(draft.scope) { mutableStateOf(false) }
+   val natureDefault = old?.nature?.name ?: if (subject == "SUBSCRIPTION") "SUBSCRIPTION" else "FIXED"
    val categoryDefault = old?.category.orEmpty()
-   f.category("category", localized("Categoría (opcional)"), ledger.categories, categoryDefault)
-   f.text("effective",localized("Vigente desde · AAAA-MM"),month)
-   f.text("amount",localized("Monto/Importe propio estimado"),old?.minor?.let(::decimal).orEmpty(),true)
-   val currency=f.choice("currency",localized("Moneda"),Currency.entries.map { it.name to it.name },old?.currency?.name ?: "CRC")
+   val amountDefault = old?.minor?.let(::decimal).orEmpty()
+   val dayDefault = (old?.day ?: 1).toString()
+   val secondDefault = (old?.secondDay ?: 15).toString()
+   val intervalDefault = (old?.intervalMonths ?: 1).toString()
+   val groupDefault = old?.group ?: "Hogar"
+   val currencyDefault = old?.currency?.name ?: "CRC"
+   val paymentAccounts = ledger.accounts.filter { !it.archived && it.kind in setOf("CASH", "LIABILITY") }
+   f.text("name",localized("Nombre"),old?.name.orEmpty())
+   f.text("amount",localized("Monto"),amountDefault,true)
+   val account = f.choice("account", localized("Cuenta o tarjeta"), listOf("" to localized("Sin cuenta asignada")) + paymentAccounts.map {
+    it.id to "${it.name} · ${it.currency}${if (it.kind == "LIABILITY") localized(" · Crédito") else ""}"
+   },old?.suggestedAccountId.orEmpty())
+   val selectedCurrency = paymentAccounts.find { it.id == account }?.currency?.name
+   val currency = selectedCurrency ?: f.value("currency",currencyDefault)
+   f.text("day",localized("Día de cobro"),dayDefault,true)
    val recurrence=f.choice("recurrence",localized("Frecuencia"),listOf("MONTHLY" to localized("Mensual"),"ANNUAL" to localized("Anual"),"EVERY_N_MONTHS" to localized("Cada N meses"),"TWO_SLOTS" to localized("Dos fechas fijas cada mes")),old?.frequency?.name ?: "MONTHLY")
-   f.text("day",localized("Día nominal (1–31)"),(old?.day ?: 1).toString(),true)
-   if(recurrence=="TWO_SLOTS") f.text("second",localized("Segunda fecha fija (1–31)"),(old?.secondDay ?: 15).toString(),true)
-   if(recurrence=="EVERY_N_MONTHS") f.text("interval",localized("Intervalo en meses"),(old?.intervalMonths ?: 1).toString(),true)
-   Text(localized("Un día que no existe se ajusta al último día del mes; el siguiente mes conserva el día nominal. Dos fechas fijas no equivalen a cada 15 días."))
-   val account=f.account("account",localized("Cuenta o tarjeta de pago sugerida"),ledger.accounts.filter { !it.archived && it.currency.name==currency },old?.suggestedAccountId.orEmpty())
+   if(recurrence=="TWO_SLOTS") f.text("second",localized("Segunda fecha fija (1–31)"),secondDefault,true)
+   if(recurrence=="EVERY_N_MONTHS") f.text("interval",localized("Intervalo en meses"),intervalDefault,true)
    val purposes=ledger.accounts.filter { it.currency.name==currency }.flatMap { it.reserves }.distinctBy { it.purposeId }
    val purpose=if(recurrence=="ANNUAL") f.choice("purpose",localized("Reserva anual existente"),listOf("" to localized("Sin reserva vinculada"))+purposes.map { it.purposeId to it.name },old?.purposeId.orEmpty()) else ""
    if(recurrence=="ANNUAL") Text(localized("Crea y financia un propósito desde Ahorros para vincularlo aquí. La contribución prevista no crea fondos."))
-   if(recurrence=="ANNUAL") f.text("contribution",localized("Aporte mensual previsto"),decimal(old?.monthlyContributionMinor ?: 0),true)
-   val household=f.check("household",localized("Es un gasto compartido del hogar"),old?.householdTotalMinor!=null)
-   var share="FIXED"
-   if(household) { f.text("total",localized("Total del hogar"),old?.householdTotalMinor?.let(::decimal).orEmpty(),true); share=f.choice("share",localized("Cómo calcular mi parte"),listOf("FIXED" to localized("Monto/Importe fijo propio"),"PERCENT" to localized("Porcentaje propio")),if(old?.ownPercent!=null) "PERCENT" else "FIXED"); if(share=="PERCENT") f.text("percent",localized("Mi porcentaje (0–100)"),old?.ownPercent ?: "50",true) else f.text("own",localized("Mi Monto/Importe fijo"),old?.ownFixedMinor?.let(::decimal).orEmpty(),true); Text(localized("Tu parte se usa en el presupuesto. Registrá el pago por el total del hogar.")) }
-   val paused=f.check("paused",localized("Pausar desde la vigencia elegida"),old?.paused ?: false)
-   val cancelled=f.check("cancelled",localized("Cancelar desde la vigencia elegida"),old?.cancelled ?: false)
-   val reasonDefault = f.adjustmentReason(old != null)
+   val contributionDefault = decimal(old?.monthlyContributionMinor ?: 0)
+   if(recurrence=="ANNUAL") f.text("contribution",localized("Aporte mensual previsto"),contributionDefault,true)
+   Action(localized(if (moreOptions) "Ocultar opciones" else "Más opciones"),!busy) { moreOptions = !moreOptions }
+   val householdDefault = (old?.householdTotalMinor != null).toString()
+   val shareDefault = if(old?.ownPercent!=null) "PERCENT" else "FIXED"
+   val totalDefault = old?.householdTotalMinor?.let(::decimal).orEmpty()
+   val percentDefault = old?.ownPercent ?: "50"
+   val ownDefault = old?.ownFixedMinor?.let(::decimal).orEmpty()
+   val household = f.value("household",householdDefault) == "true"
+   val share = f.value("share",shareDefault)
+   val reasonDefault = f.adjustmentReason(old != null, shown = moreOptions, compact = true)
+   if (moreOptions) {
+    f.choice("nature",localized("Tipo financiero"),listOf(PlanNature.FIXED,PlanNature.SUBSCRIPTION).map { it.name to natureName(it) },natureDefault)
+    f.category("category",localized("Categoría (opcional)"),ledger.categories,categoryDefault)
+    f.text("group",localized("Grupo visual personalizado"),groupDefault)
+    f.text("effective",localized("Vigente desde · AAAA-MM"),month)
+    if (selectedCurrency == null) f.choice("currency",localized("Moneda"),Currency.entries.map { it.name to it.name },currencyDefault)
+    f.check("household",localized("Es un gasto compartido del hogar"),old?.householdTotalMinor != null)
+    if (household) {
+     f.text("total",localized("Total del hogar"),totalDefault,true)
+     f.choice("share",localized("Cómo calcular mi parte"),listOf("FIXED" to localized("Monto/Importe fijo propio"),"PERCENT" to localized("Porcentaje propio")),shareDefault)
+     if(share=="PERCENT") f.text("percent",localized("Mi porcentaje (0–100)"),percentDefault,true)
+     else f.text("own",localized("Mi Monto/Importe fijo"),ownDefault,true)
+     Text(localized("Tu parte se usa en el presupuesto. Registrá el pago por el total del hogar."))
+    }
+    Text(localized("Un día que no existe se ajusta al último día del mes; el siguiente mes conserva el día nominal. Dos fechas fijas no equivalen a cada 15 días."))
+   }
+   val paused = old != null && f.check("paused",localized("Pausar desde la vigencia elegida"),old.paused)
+   val cancelled = old != null && f.check("cancelled",localized("Cancelar desde la vigencia elegida"),old.cancelled)
    command={
     val reason = f.required("reason",localized("motivo"),reasonDefault)
-    val total=if(household) f.amount("total",localized("total hogar")) else null
-    val percent=if(household && share=="PERCENT") f.required("percent",localized("porcentaje")) else null
-    val fixed=if(household && share=="FIXED") f.amount("own",localized("parte propia"),allowZero=true) else null
-    val own=if(total!=null) PlanningMath.ownShare(total,percent,fixed) else f.amount()
-    F06Command.SaveTemplate(draft.request(),RecurringTemplate(old?.id ?: draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },(old?.version ?: 0)+1,f.required("name",localized("nombre")),f.required("group",localized("grupo"),"Hogar"),PlanNature.valueOf(nature),own,Currency.valueOf(currency),YearMonth.parse(f.required("effective",localized("vigencia"),month)).toString(),Recurrence.valueOf(recurrence),f.required("day",localized("día"),"1").toInt(),f.value("second","15").toInt(),f.value("interval","1").toInt(),account.ifBlank { null },purpose.ifBlank { null },paused,cancelled,total,percent,fixed,if(recurrence=="ANNUAL") f.amount("contribution",localized("aporte mensual"),allowZero=true) else 0,reason,category=f.value("category",categoryDefault).trim().ifBlank { null }))
+    val total=if(household) f.amount("total",localized("total hogar"),totalDefault) else null
+    val percent=if(household && share=="PERCENT") f.required("percent",localized("porcentaje"),percentDefault) else null
+    val fixed=if(household && share=="FIXED") f.amount("own",localized("parte propia"),ownDefault,allowZero=true) else null
+    val own=if(total!=null) PlanningMath.ownShare(total,percent,fixed) else f.amount(default=amountDefault)
+    F06Command.SaveTemplate(draft.request(),RecurringTemplate(old?.id ?: draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },(old?.version ?: 0)+1,f.required("name",localized("nombre")),f.required("group",localized("grupo"),groupDefault),PlanNature.valueOf(f.value("nature",natureDefault)),own,Currency.valueOf(currency),YearMonth.parse(f.required("effective",localized("vigencia"),month)).toString(),Recurrence.valueOf(recurrence),f.required("day",localized("día"),dayDefault).toInt(),f.value("second",secondDefault).toInt(),f.value("interval",intervalDefault).toInt(),account.ifBlank { null },purpose.ifBlank { null },paused,cancelled,total,percent,fixed,if(recurrence=="ANNUAL") f.amount("contribution",localized("aporte mensual"),contributionDefault,allowZero=true) else 0,reason,category=f.value("category",categoryDefault).trim().ifBlank { null }))
    }
   }
   "f06pay", "f06confirm", "f06fund", "f06link" -> {
@@ -455,22 +486,67 @@ private fun occurrenceActions(
   "f06reminders" -> ReminderEditor(f,snapshot,onSubmit,onError)
  }
  command?.let { build ->
-  val save = { try { onSubmit(build()) } catch(e:Exception) { onError(userError(e)) } }
-  if (action == "f06salary" || action == "f06template") AdjustmentSaveButton(localized("Guardar"), busy, save)
+  val save = {
+   try {
+    val next = build()
+    if (reviewPayment) {
+     val id = when (next) {
+      is F06Command.Pay -> next.accountId
+      is F06Command.ConfirmPreviouslyDeducted -> next.accountId
+      else -> ""
+     }
+     require(ledger.accounts.any { it.id == id && !it.archived }) { localized("Selecciona una cuenta elegible.") }
+     paymentToReview = next
+    } else onSubmit(next)
+   } catch(e:Exception) { onError(userError(e)) }
+  }
+  if (action == "f06template") {
+   val editing = snapshot.templates.any { it.id == subject }
+   AdjustmentSaveButton(localized(if (editing) "Guardar cambios" else "Guardar gasto"), busy, save)
+  } else if (action == "f06salary") AdjustmentSaveButton(localized("Guardar"), busy, save)
+  else if (reviewPayment) AdjustmentSaveButton(localized("Revisar pago"), busy, save)
   else Action(localized("Guardar"), !busy, onClick = save)
  }
  Action(localized("Cancelar"),!busy, onClick = onCancel)
+ val pending = paymentToReview
+ if (pending != null && occurrence != null) {
+  val payment = pending as? F06Command.Pay
+  val accountId = payment?.accountId ?: (pending as F06Command.ConfirmPreviouslyDeducted).accountId
+  val account = ledger.accounts.firstOrNull { it.id == accountId }
+  val amount = payment?.minor ?: occurrence.paymentPendingMinor
+  if (account != null) AlertDialog(
+   onDismissRequest = { paymentToReview = null },
+   title = { Text(localized("Confirmar pago")) },
+   text = {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+     Text("${occurrence.displayName()} · ${displayOccurrenceMonth(occurrence.nominalMonth)}",
+      style = MaterialTheme.typography.titleMedium)
+     Text(localized("Cuenta de pago: {0}", account.name))
+     Text(localized("Importe: {0}", money(amount, account.currency)))
+     val balanceAfter = BigDecimal.valueOf(account.balanceMinor, 2) - BigDecimal.valueOf(payment?.minor ?: 0L, 2)
+     Text(localized("Saldo de la cuenta después: {0}", "${account.currency} ${balanceAfter.toPlainString()}"))
+    }
+   },
+   confirmButton = { TextButton(onClick = { paymentToReview = null; onSubmit(pending) }, enabled = !busy) { Text(localized("Confirmar pago")) } },
+   dismissButton = { TextButton(onClick = { paymentToReview = null }) { Text(localized("Volver")) } },
+  )
+ }
 }
 
 @Composable
-private fun Fields.adjustmentReason(revising: Boolean): String {
+private fun Fields.adjustmentReason(revising: Boolean, shown: Boolean = true, compact: Boolean = false): String {
  val scope = draft.scope
  val date = remember(scope) { LocalDate.now() }
  val default = if (revising) {
   val formatted = date.format(DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT))
   localized("ajuste {0}", formatted)
  } else localized("configuración inicial")
+ if (!shown) return default
  val label = localized("Motivo de este ajuste")
+ if (compact) {
+  text("reason", label, default, lines = 3)
+  return default
+ }
  val ink = Color(0xFF151515)
  val teal = Color(0xFF007D79)
  val shape = RoundedCornerShape(12.dp)

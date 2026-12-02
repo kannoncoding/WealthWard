@@ -135,11 +135,30 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  }
 }
 
-@Composable internal fun F05Form(action: String, subject: String, snapshot: F05Snapshot, draft: Drafts, busy: Boolean, onError: (String) -> Unit, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: suspend (List<ImportRow>) -> List<ImportIssue>, plan: F06Snapshot = F06Snapshot()) {
+@Composable internal fun F05Form(action: String, subject: String, snapshot: F05Snapshot, draft: Drafts, busy: Boolean, onError: (String) -> Unit, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: suspend (List<ImportRow>) -> List<ImportIssue>, plan: F06Snapshot = F06Snapshot(), onCreateCard: (() -> Unit)? = null) {
  val f = Fields(draft, busy)
  val active = snapshot.accounts.filter { !it.archived }
  val cash = active.filter { it.kind != "LIABILITY" }
  val credit = active.filter { it.kind == "LIABILITY" }
+ if (action == "credit" && credit.isEmpty() && onCreateCard != null) {
+  f.text("merchant", localized("Descripción"))
+  f.text("amount", localized("Monto"), numeric = true, signed = true)
+  f.calendar("date", localized("Fecha"), today())
+  val palette = LocalPalette.current
+  Panel {
+   Text(localized("Todavía no tenés tarjetas"), style = MaterialTheme.typography.titleMedium)
+   Text(localized("Creá una tarjeta para registrar esta compra."))
+   Button(
+    onClick = onCreateCard, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    colors = ButtonDefaults.buttonColors(
+     containerColor = if (palette.accent == Turquoise) androidx.compose.ui.graphics.Color(0xFF514F4F)
+      else androidx.compose.ui.graphics.Color(0xFFDCCCAF),
+     contentColor = palette.ink,
+    ),
+   ) { Text(localized("Crear tarjeta")) }
+  }
+  return
+ }
  val operation = snapshot.operations.find { it.id == subject }
  val selectedAccount = snapshot.accounts.find { it.id == subject }
  val selectedFund = snapshot.funds.find { it.id == subject && !it.archived }
@@ -148,15 +167,17 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  var command: (() -> F05Command)? = null
  var saveLabel = localized("Guardar")
  var readyToSave = true
+ val firstSummaryAccount = action == "account" && subject == "summary-first-account"
  when (action) {
   "account" -> {
    f.text("name", localized("Nombre de la cuenta"))
-   val type = f.choice("kind", localized("Tipo"), accountTypeChoices())
+   val type = if (subject == "credit-origin") "LIABILITY" else f.choice("kind", localized("Tipo"),
+    accountTypeChoices().filterNot { firstSummaryAccount && it.first == "LIABILITY" })
    val subtype = CashAccountSubtype.entries.find { it.name == type }
    val kind = if (subtype != null) "CASH" else type
    if (subtype == CashAccountSubtype.OTHER) f.text("customTypeName", localized("Nombre del tipo de cuenta"))
    val currency = f.choice("currency", localized("Moneda nativa"), Currency.entries.map { it.name to it.name })
-   val product = if (kind == "PHYSICAL_CASH") "new" else {
+   val product = if (kind == "PHYSICAL_CASH" || firstSummaryAccount) "new" else {
     val compatibleProducts = snapshot.accounts.groupBy { it.productId }.filter { (id, accounts) ->
      !id.startsWith("cash") && accounts.all { it.kind == kind && it.currency.name != currency }
     }.map { (id, accounts) ->
@@ -167,9 +188,14 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     Text(localized("Agrupa las cuentas cuando son el mismo producto bancario. Puedes vincular dos cuentas de depósito o dos saldos de una tarjeta, uno en CRC y otro en USD. Para otra cuenta en la misma moneda, crea un producto separado."))
     choice
    }
-   f.text("opening", if (kind == "LIABILITY") localized("Deuda inicial confirmada") else localized("Saldo inicial confirmado"), "0.00", true, signed = true)
-   f.calendar("date", localized("Fecha de apertura"), today())
-   val hidden = f.check("hiddenFromSummary", localized("Ocultar cuenta"))
+   f.text("opening", when {
+    kind == "LIABILITY" -> localized("Deuda inicial confirmada")
+    firstSummaryAccount -> localized("Saldo inicial")
+    else -> localized("Saldo inicial confirmado")
+   }, "0.00", true, signed = true)
+   if (!firstSummaryAccount) f.calendar("date", localized("Fecha de apertura"), today())
+   val hidden = !firstSummaryAccount && f.check("hiddenFromSummary", localized("Ocultar cuenta"))
+   if (firstSummaryAccount) saveLabel = localized("Crear cuenta")
    if (kind == "LIABILITY") f.text("limit", localized("Límite de crédito (no es efectivo)"), "0.00", true)
    command = {
     val id = draft.request()
@@ -500,26 +526,38 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     }
    }
   }
-  "reserve", "release", "redistribute" -> {
-   val eligible = cash.filter { (selectedFund?.currency == null || it.currency == selectedFund.currency) &&
+  "apartMoney", "reserve", "release", "redistribute" -> {
+   val newApart = action == "apartMoney"
+   val eligible = cash.filter { (!newApart || it.kind == "CASH" && !it.hiddenFromSummary && it.unassignedMinor > 0) &&
+    (selectedFund?.currency == null || it.currency == selectedFund.currency) &&
     (selectedFund == null || action == "reserve" || selectedFund.balances.any { balance -> balance.accountId == it.id && balance.minor > 0 }) }
-   val account = f.account("account", localized("Cuenta con dinero existente"), eligible, selectedAccount?.id ?: selectedFund?.preferredAccountId.orEmpty())
+   if (newApart) f.text("name", localized("Nombre del apartado"))
+   val account = f.account("account", localized(if (newApart) "Cuenta de origen" else "Cuenta con dinero existente"), eligible, selectedAccount?.id ?: selectedFund?.preferredAccountId.orEmpty())
    val current = cash.find { it.id == account }
    Text(localized("Sin asignar {0}", current?.let { money(it.unassignedMinor, it.currency) }.orEmpty()))
    val existing = current?.reserves.orEmpty().filter { it.minor > 0 && !it.purposeId.startsWith("saving-goal:") }
-   val from = if (action != "reserve") selectedFund?.purposeId ?: f.choice("from", localized("Fondo de origen"), existing.map { it.purposeId to "${it.name} · ${decimal(it.minor)}" }) else ""
+   val from = if (action == "release" || action == "redistribute") selectedFund?.purposeId ?: f.choice("from", localized("Fondo de origen"), existing.map { it.purposeId to "${it.name} · ${decimal(it.minor)}" }) else ""
    val funds = snapshot.funds.filter { it.id == it.purposeId && !it.archived &&
     it.kind != ReserveFundKind.SAVING && (it.currency == null || it.currency == current?.currency) }
    val selected = when {
+    newApart -> "new"
     action == "release" -> from
     action == "reserve" && selectedFund != null -> selectedFund.purposeId
     else -> f.choice("purpose", localized("Fondo de destino"), listOf("new" to localized("Crear propósito")) +
      funds.filter { it.purposeId != from }.map { it.purposeId to it.name })
    }
    val target = funds.find { it.purposeId == selected }
-   if (selected == "new") f.text("name", localized("Nombre del propósito"))
-   f.text("amount", if (action == "release") localized("Monto/Importe a liberar") else localized("Monto/Importe a reservar"), numeric = true)
-   Text(localized("Asignar y liberar no son ingresos ni gastos. Solo se reserva dinero disponible real."))
+   if (selected == "new" && !newApart) f.text("name", localized("Nombre del propósito"))
+   f.text("amount", localized(when (action) {
+    "apartMoney" -> "Monto a apartar"
+    "release" -> "Monto/Importe a liberar"
+    else -> "Monto/Importe a reservar"
+   }), numeric = true)
+   if (newApart) {
+    saveLabel = localized("Apartar dinero")
+    readyToSave = account.isNotBlank()
+    if (eligible.isEmpty()) Text(localized("No hay dinero disponible para apartar."))
+   } else Text(localized("Asignar y liberar no son ingresos ni gastos. Solo se reserva dinero disponible real."))
    command = { require(account.isNotBlank()) { localized("Selecciona una cuenta.") }; val amount = f.amount(); val id = if (selected == "new") "purpose-${draft.request()}" else selected; val name = if (selected == "new") f.required("name", localized("nombre del propósito")) else target?.name ?: existing.find { it.purposeId == from }?.name.orEmpty(); require(id.isNotBlank()) { localized("Selecciona un propósito.") }; if (action == "redistribute") F05Command.Redistribute(draft.request(), account, from, id, name, amount) else F05Command.FundReserve(draft.request(), account, id, name, if (action == "release") -amount else amount) }
   }
   "deleteReconciliation" -> {
@@ -607,7 +645,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
    } else onSubmit(value)
   } catch (e: Exception) { onError(userError(e)) }
  }, enabled = !busy && readyToSave, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-  colors = if (action == "credit") ButtonDefaults.buttonColors(
+  colors = if (action == "credit" || firstSummaryAccount) ButtonDefaults.buttonColors(
    containerColor = Turquoise, contentColor = androidx.compose.ui.graphics.Color(0xFF161616)
   ) else ButtonDefaults.buttonColors()
  ) { Text(if (busy) localized("Guardando…") else saveLabel) }

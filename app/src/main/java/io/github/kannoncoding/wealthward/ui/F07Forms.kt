@@ -18,8 +18,8 @@ internal fun f07Title(action: String) = when (action) {
  "f07verify" -> localized("Verificar saldo del acreedor")
  "f07installment" -> localized("Registrar cuota de deuda")
  "f07extra" -> localized("Registrar abono extraordinario")
- "f07goal" -> localized("Meta de ahorro")
- "f07contribute" -> localized("Aportar a ahorro propio")
+ "f07goal" -> localized("Nueva meta")
+ "f07contribute" -> localized("Agregar ahorro")
  "f07withdraw" -> localized("Retirar ahorro")
  "f07reallocate" -> localized("Reasignar ahorro")
  "f07transfer" -> localized("Transferir ahorro entre cuentas propias")
@@ -51,7 +51,11 @@ internal fun f07Title(action: String) = when (action) {
   else -> null
  }
  if (command == null) Text(localized("El registro solicitado no está disponible."))
- else Action(localized("Guardar"), enabled = !busy) {
+ else Action(localized(when (action) {
+  "f07goal" -> "Crear meta"
+  "f07contribute" -> "Agregar ahorro"
+  else -> "Guardar"
+ }), enabled = !busy) {
   runCatching(command).onSuccess {
    if (it is F07Command.RecordProjectPayment && (it.reserveBalanceMinor ?: 0L) > 0L) pendingPayment = it
    else submit(it)

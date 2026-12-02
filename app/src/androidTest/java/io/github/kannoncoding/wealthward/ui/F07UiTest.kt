@@ -48,7 +48,7 @@ class F07UiTest {
     var busy by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
      Text(status.value)
-     if (action.value.isEmpty()) SavingAndProjectCards(commitments.value, cash.value, ::openOnUi)
+     if (action.value.isEmpty()) SavingsWorkspace(commitments.value, cash.value, ::openOnUi)
      else F07Form(action.value, subject.value, month, commitments.value, cash.value, draft, busy,
       { status.value = it },
       { command ->
@@ -169,27 +169,29 @@ class F07UiTest {
  }
 
  @Test fun t09FundGoalWithoutChangingOwnMoneyAndReleaseFromOneAccount() {
-  open("f07goal")
+  click("Añadir meta o apartado")
+  click("Ahorrar para una meta")
   text("Nombre de la meta", "Fondo de prueba")
   text("Monto objetivo", "90000")
   text("Aporte mensual previsto", "30000")
-  save()
+  save("Crear meta")
   assertEquals(0L, runBlocking { repo.snapshot(month) }.savings.single().fundedMinor)
-  ui.onNodeWithContentDescription("Aportar · Fondo de prueba").performScrollTo().performClick()
+  click("Agregar ahorro")
   text("Monto/Importe", "30000")
   ui.selectCalendarDate("Fecha del aporte o movimiento", "2027-02-10")
-  save()
+  save("Agregar ahorro")
   val funded = runBlocking { ledger.snapshot() }.accounts.filter { it.kind == "CASH" }
   assertEquals(37000000L, funded.sumOf { it.balanceMinor })
   assertEquals(5000000L, funded.sumOf { it.reservedMinor })
   assertEquals(3000000L, runBlocking { repo.snapshot(month) }.savings.single().fundedMinor)
 
-  ui.onNodeWithContentDescription("Aportar · Fondo de prueba").performScrollTo().performClick()
+  click("Agregar ahorro")
   ui.onNodeWithContentDescription("Cuenta de origen").performScrollTo().performClick()
   click("Otra cuenta · CRC")
   text("Monto/Importe", "20000")
   ui.selectCalendarDate("Fecha del aporte o movimiento", "2027-02-11")
-  save()
+  save("Agregar ahorro")
+  ui.onNode(hasText("Ver detalles") and hasAnySibling(hasText("Fondo de prueba"))).performScrollTo().performClick()
   ui.onNodeWithContentDescription("Retirar · Fondo de prueba").performScrollTo().performClick()
   text("Monto/Importe", "10000")
   ui.selectCalendarDate("Fecha del aporte o movimiento", "2027-02-12")
@@ -256,8 +258,8 @@ class F07UiTest {
   status.value = ""
  }
 
- private fun save() {
-  click("Guardar")
+ private fun save(label: String = "Guardar") {
+  click(label)
   try {
    ui.waitUntil(10000) { status.value == "Guardado" }
   } catch (e: Throwable) {

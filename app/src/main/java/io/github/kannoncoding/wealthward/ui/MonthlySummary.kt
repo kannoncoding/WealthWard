@@ -4,13 +4,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +26,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.NumberFormat
-import java.util.Locale
 import java.time.format.DateTimeFormatter
 import io.github.kannoncoding.wealthward.domain.*
 import java.math.BigDecimal
@@ -41,6 +42,13 @@ private data class Due(
     val occurrence: PlannedOccurrence? = null,
 )
 
+private fun Due.paymentRoute(): Pair<String, String>? =
+    occurrence?.let {
+        if (it.templateId.startsWith("term-debt:"))
+            "f07installment" to (it.nominalMonth + "/" + it.templateId.removePrefix("term-debt:"))
+        else "f06pay" to it.id
+    } ?: account?.takeIf { id.startsWith("card:") }?.let { CARD_PAYMENT_OPTIONS to it }
+
 @Composable
 internal fun MonthlySummary(
     month: String,
@@ -50,6 +58,7 @@ internal fun MonthlySummary(
     commitments: F07Snapshot,
     projection: ProjectionResult?,
     showAllPayments: Boolean = false,
+    ready: Boolean = true,
     open: (String, String) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -82,83 +91,88 @@ internal fun MonthlySummary(
         other.filter { it.account !in hiddenCardIds && !it.id.startsWith("credit:") && !it.id.startsWith("statement:") } + cardPayments
     if (showAllPayments) {
         Panel {
+            Text(YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMMM uuuu", AppLanguage.current.locale))
+                .replaceFirstChar { it.titlecase() }, style = MaterialTheme.typography.titleLarge)
             if (thisMonth.isEmpty()) Text(localized("No hay pagos pendientes para este mes."))
             thisMonth.sortedWith(compareBy<Due> { it.date == null }.thenBy { it.date }.thenBy { it.name })
-                .forEachIndexed { index, due ->
-                    if (index > 0) HorizontalDivider(color = palette.divider)
-                    val action = due.occurrence?.let {
-                        if (it.templateId.startsWith("term-debt:"))
-                            "f07installment" to (it.nominalMonth + "/" + it.templateId.removePrefix("term-debt:"))
-                        else "f06pay" to it.id
-                    } ?: due.account?.takeIf { due.id.startsWith("card:") }?.let { CARD_PAYMENT_OPTIONS to it }
-                    UpcomingPaymentRow(due, month, onClick = action?.let { (route, argument) -> { open(route, argument) } })
+                .forEach { due ->
+                    val action = due.paymentRoute()
+                    if (action != null) SummaryAction(due.label(month)) { open(action.first, action.second) }
+                    else UpcomingPaymentRow(due, month)
                 }
         }
         return
     }
-    val currencies = (cash.map { it.currency } + thisMonth.map { it.amount.currency } +
-        lines.mapNotNull { it.amount?.currency }).distinct().ifEmpty { listOf(Currency.CRC) }
+    val currencies = Currency.entries
     fun Money.value() = BigDecimal.valueOf(minor, 2)
     fun List<Due>.amount(currency: Currency) = filter { it.amount.currency == currency }.sumOf { it.amount.value() }
     fun lineSum(component: ProjectionComponent, currency: Currency) =
         lines.filter { it.component == component }.mapNotNull { it.amount }.filter { it.currency == currency }.sumOf { it.value() }
 
     val remainingToPay = currencies.associateWith { thisMonth.amount(it) }
+    val accountBalances = currencies.associateWith { currency ->
+        cash.filter { it.currency == currency }.sumOf { BigDecimal.valueOf(it.balanceMinor, 2) }
+    }
     val currentRemaining = currencies.associateWith { currency ->
-        cash.filter { it.currency == currency }.sumOf { BigDecimal.valueOf(it.balanceMinor, 2) } -
+        accountBalances.getValue(currency) -
             (if (projection != null) lineSum(ProjectionComponent.PROTECTED, currency)
              else cash.filter { it.currency == currency }.sumOf { BigDecimal.valueOf(it.reservedMinor, 2) }) -
             remainingToPay.getValue(currency) - lineSum(ProjectionComponent.SAVING, currency) -
             lineSum(ProjectionComponent.VARIABLE, currency)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BrandLockup()
         Text(localized("Resumen"), style = MaterialTheme.typography.headlineLarge, fontSize = 25.sp, lineHeight = 31.sp)
     }
-    BalanceCard(localized("Saldo disponible"), currentRemaining, available = true, ready = projection != null)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(localized("Cuentas"), style = MaterialTheme.typography.titleLarge, fontSize = 18.sp)
-        accounts.values.forEachIndexed { index, account ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(account.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                Text(summaryAmount(BigDecimal.valueOf(account.balanceMinor, 2), account.currency),
-                    color = palette.balanceColor(account.balanceMinor.compareTo(0L)),
-                    style = MaterialTheme.typography.titleSmall)
-            }
-            if (index < accounts.size - 1) HorizontalDivider(color = palette.divider)
+    if (!ready) return
+    val firstAccount = ledger.accounts.none { !it.archived }
+    if (firstAccount) {
+        Panel {
+            Text(localized("Empezá por tu primera cuenta"), style = MaterialTheme.typography.titleLarge)
+            Text(localized("Agregá una cuenta para ver tus saldos y movimientos."), style = MaterialTheme.typography.bodyMedium)
+            SummaryAction(localized("Crear primera cuenta")) { open("account", "summary-first-account") }
         }
     }
-    GoldClasp()
-    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .clickable(role = Role.Button) { open("upcoming", "") }
-        .padding(horizontal = 5.dp, vertical = 5.dp)) {
-        Text(localized("Próximamente"), style = MaterialTheme.typography.titleLarge, fontSize = 18.sp,
-            modifier = Modifier.padding(bottom = 5.dp))
-        val preview = (visiblePending + other.filter { it.date != null && it.account !in hiddenCardIds })
-            .filter { it.date != null && it.date <= end }
-            .filterNot { due -> due.occurrence?.let { it.group.isPersonalGroup() || it.templateId in personalTemplates } == true }
-            .sortedBy { it.date }.take(3)
-        preview.forEachIndexed { index, due ->
-            UpcomingPaymentRow(due, month)
-            if (index < preview.lastIndex) HorizontalDivider(color = palette.divider)
+    val preview = thisMonth.filterNot {
+        it.occurrence?.let { item -> item.group.isPersonalGroup() || item.templateId in personalTemplates } == true
+    }.sortedWith(compareBy<Due> { it.date == null }.thenBy { it.date }.thenBy { it.name }).take(3)
+    if (!firstAccount) {
+        val mainCurrency = cash.firstOrNull { it.currency == Currency.CRC }?.currency
+            ?: cash.firstOrNull()?.currency ?: Currency.CRC
+        val mainSurplus = currentRemaining.getValue(mainCurrency)
+        val featured = preview.firstOrNull { it.amount.currency == mainCurrency }
+        Panel(color = if (palette.ink.luminance() > .5f) Color(0xFF282622) else Color(0xFFFFF5DE)) {
+            Text(localized("Sobrante después de pagos"), style = MaterialTheme.typography.titleLarge)
+            Text(if (projection == null) "—" else summaryAmount(mainSurplus, mainCurrency),
+                color = if (mainSurplus.signum() < 0) palette.red.text else palette.accent,
+                style = MaterialTheme.typography.headlineSmall, fontSize = 30.sp)
+            Text(when {
+                featured != null -> localized("{0} · {1} pendiente", featured.name, summaryAmount(featured.amount.value(), mainCurrency))
+                projection != null && mainSurplus == accountBalances.getValue(mainCurrency) ->
+                    localized("Sin compromisos pendientes en {0}.", mainCurrency)
+                else -> localized("Disponible tras cubrir pagos y otros compromisos.")
+            }, style = MaterialTheme.typography.bodyMedium)
         }
-    }
-    GoldClasp()
-    BalanceCard(localized("Restante por pagar"), remainingToPay, ready = projection != null) {
-        if (thisMonth.isNotEmpty()) {
-            HorizontalDivider(color = palette.cardInk.copy(alpha = .28f))
-            thisMonth.groupBy { it.account?.takeIf(accounts::containsKey) }.forEach { (id, payments) ->
-                val label = accounts[id]?.name ?: localized("Sin cuenta asignada")
-                for (currency in payments.map { it.amount.currency }.distinct().sortedBy { it.name }) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(label, modifier = Modifier.weight(1f), color = palette.cardInk,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text(summaryAmount(payments.amount(currency), currency), color = palette.cardInk,
-                            style = MaterialTheme.typography.titleSmall)
-                    }
-                }
+        SummaryAmounts(localized("Saldo en cuentas"), accountBalances)
+        if (projection != null && currentRemaining != accountBalances) {
+            SummaryAmounts(localized("Sobrante por moneda"), currentRemaining)
+        }
+        Panel {
+            if (thisMonth.isEmpty()) Text(localized("Próximamente"), style = MaterialTheme.typography.titleLarge)
+            else Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open("upcoming", "") },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(localized("Próximamente"), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Text("›", modifier = Modifier.clearAndSetSemantics { }, color = palette.accent,
+                    style = MaterialTheme.typography.titleLarge)
             }
+            if (preview.isEmpty() && thisMonth.isEmpty()) Text(localized("Sin pagos pendientes"))
+            preview.forEach { due ->
+                val action = due.paymentRoute()
+                if (action != null) SummaryAction(due.label(month)) { open(action.first, action.second) }
+                else UpcomingPaymentRow(due, month)
+            }
+            if (thisMonth.isNotEmpty()) SummaryAction(localized("Ver todos")) { open("upcoming", "") }
         }
     }
     val target = plan.plans.filter { it.month == month }.maxByOrNull { it.version }
@@ -167,19 +181,32 @@ internal fun MonthlySummary(
         it.pendingMinor > 0L && it.statement.accountId !in hiddenCardIds &&
             LocalDate.parse(it.statement.dueDate) < today
     }
+    val hasOverdue = overdueStatement || (thisMonth + other).any { it.account !in hiddenCardIds && it.date?.isBefore(today) == true }
+    val hasPaidThisMonth = plan.occurrences.any {
+        it.nature != PlanNature.INCOME && it.suggestedAccountId !in hiddenCardIds &&
+            it.nominalMonth == month && it.paidMinor > 0L
+    }
+    val hasObligations = thisMonth.isNotEmpty() || hasPaidThisMonth
+    Panel {
+        Text(localized(if (hasOverdue) "Pagos vencidos" else "Pagos al día"), color = when {
+            hasOverdue -> palette.red.text
+            hasObligations -> palette.green.text
+            else -> palette.ink
+        }, style = MaterialTheme.typography.titleLarge)
+        if (!hasOverdue) Text(localized(if (hasObligations) "Sin pagos vencidos" else "Sin próximas obligaciones"),
+            style = MaterialTheme.typography.bodyMedium)
+    }
+    if (firstAccount) return
     val savingsMet = projection?.input?.comparison?.plannedSaving
         ?.takeIf { goals -> goals.any { it.minor > 0L } }
         ?.let { lines.none { it.component == ProjectionComponent.SAVING && (it.amount?.minor ?: 0L) > 0L } }
-    // The screen column already contributes 12 dp of scaled spacing.
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp * LocalUiSize.current.spacingScale),
+    if (target != null || savingsMet != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp * LocalUiSize.current.spacingScale),
         horizontalArrangement = Arrangement.SpaceEvenly) {
-        FinancialIndicator(localized("Pagos al Día"),
-            if (projection == null) null else !overdueStatement && (thisMonth + other).none { it.account !in hiddenCardIds && it.date?.isBefore(today) == true }, Modifier.weight(1f))
-        FinancialIndicator(localized("Meta Sobrante"),
-            if (projection == null || target == null) null else
+        if (target != null) FinancialIndicator(localized("Meta Sobrante"),
+            if (projection == null) null else
                 currentRemaining[target.targetCurrency]?.let { it >= BigDecimal.valueOf(target.targetMinor, 2) },
             Modifier.weight(1f))
-        FinancialIndicator(localized("Ahorros"), savingsMet, Modifier.weight(1f))
+        if (savingsMet != null) FinancialIndicator(localized("Ahorros"), savingsMet, Modifier.weight(1f))
     }
 }
 
@@ -228,30 +255,48 @@ internal fun GoldClasp(double: Boolean = false) {
 }
 
 @Composable
-private fun BalanceCard(title: String, amounts: Map<Currency, BigDecimal>, available: Boolean = false, ready: Boolean, detail: @Composable ColumnScope.() -> Unit = {}) {
-    val p = LocalPalette.current
-    Panel(color = p.card) {
-        Text(title, color = p.cardInk, style = MaterialTheme.typography.bodyMedium)
-        if (!ready) Text("—", color = p.cardInk, style = MaterialTheme.typography.headlineSmall)
-        else amounts.entries.sortedBy { it.key.name }.forEachIndexed { index, (currency, amount) ->
-            val color = when {
-                !available || amount.signum() == 0 -> p.cardInk
-                amount.signum() < 0 -> p.cardNegative
-                else -> p.cardPositive
+private fun SummaryAmounts(title: String, amounts: Map<Currency, BigDecimal>) {
+    Panel {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        amounts.forEach { (currency, amount) ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(currency.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(summaryAmount(amount, currency), style = MaterialTheme.typography.titleSmall)
             }
-            val size = if (available && index == 0) 30 else 24
-            Text(summaryAmount(amount, currency), color = color, style = MaterialTheme.typography.headlineSmall,
-                fontSize = size.sp, lineHeight = (size + 3).sp)
         }
-        detail()
+    }
+}
+
+@Composable
+private fun SummaryAction(label: String, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val dark = palette.ink.luminance() > .5f
+    val shape = RoundedCornerShape(11.dp * LocalUiSize.current.spacingScale)
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+        .background(if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF))
+        .border(1.dp, palette.actionOutline, shape).clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = 13.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
     }
 }
 
 private fun summaryAmount(value: BigDecimal, currency: Currency): String =
-    currency.name + " " + NumberFormat.getNumberInstance(Locale.US).apply {
-        minimumFractionDigits = 2
+    (if (currency == Currency.CRC) "₡" else "US$") + NumberFormat.getNumberInstance(AppLanguage.current.locale).apply {
+        minimumFractionDigits = if (value.stripTrailingZeros().scale() > 0) 2 else 0
         maximumFractionDigits = 2
     }.format(value)
+
+private fun Due.label(month: String): String {
+    val format = DateTimeFormatter.ofPattern(
+        if (AppLanguage.current == AppLanguage.ENGLISH) "MMM d" else "d MMM",
+        AppLanguage.current.locale,
+    )
+    val period = occurrence?.nominalMonth?.takeIf { it < month }?.let { origin ->
+        YearMonth.parse(origin).format(DateTimeFormatter.ofPattern("MMM uuuu", AppLanguage.current.locale))
+    }
+    return listOfNotNull(name, date?.format(format)?.replace(".", "") ?: localized("Sin fecha de pago"), period,
+        summaryAmount(BigDecimal.valueOf(amount.minor, 2), amount.currency)).joinToString(" · ")
+}
 
 private val summaryDate get() = DateTimeFormatter.ofPattern(
     if (AppLanguage.current == AppLanguage.ENGLISH) "MMM d, uuuu" else "d MMM uuuu",

@@ -131,6 +131,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   var backStack by rememberSaveable { mutableStateOf(arrayListOf<ArrayList<String>>()) }
+  var summaryPaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+  val reviewSummaryPayment = screen == "f06pay" && backStack.lastOrNull()?.let { page ->
+   page[1] == "upcoming" || (page[0] == "0" && page[1].isEmpty())
+  } == true
   var formMonth by rememberSaveable { mutableStateOf(currentMonth) }
   var occurrenceMonth by rememberSaveable(currentMonth) { mutableStateOf(currentMonth) }
   var subject by rememberSaveable { mutableStateOf("") }
@@ -196,7 +200,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var confirmClear by remember(draftScope) { mutableStateOf(false) }
   var formRevision by remember(draftScope) { mutableIntStateOf(0) }
   val hasDraftForm = screen.isNotEmpty() && accountHistoryTitle == null && !screen.startsWith("section") &&
-   !screen.startsWith("f10") && screen !in setOf("upcoming", "f08", "creditPurchaseReceipt")
+   !screen.startsWith("f10") && screen !in setOf("upcoming", "f08", "creditPurchaseReceipt", "summaryPaymentReceipt")
   val errorFocus = remember { FocusRequester() }
   val exportMessages = remember { SnackbarHostState() }
   LaunchedEffect(container) { try { container.initialize(); ready = true } catch (e: Exception) { failure = localized("No se pudieron abrir los datos: {0}", e.message) } }
@@ -337,7 +341,13 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     try {
      repository.execute(command)
      drafts.clear()
-     if (command is F05Command.PayFullCard) {
+     if (command is F05Command.CreateAccount && screen == "account" && subject == "credit-origin") {
+      previousPage()
+      Drafts(saved, draftPreferences).apply {
+       this.scope = "credit:${android.net.Uri.encode(subject)}"
+       set("account", command.id)
+      }
+     } else if (command is F05Command.PayFullCard) {
       previousPage()
       previousPage()
       open(CARD_PAYMENT_RECEIPT, command.cardId)
@@ -370,9 +380,33 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   }
   fun submitPlan(command: F06Command) {
    if(busy) return
+   val receipt = if (reviewSummaryPayment) {
+    val occurrence = plan.occurrences.find { it.id == subject }
+    val accountId = when (command) {
+     is F06Command.Pay -> command.accountId
+     is F06Command.ConfirmPreviouslyDeducted -> command.accountId
+     else -> null
+    }
+    val account = snapshot.accounts.find { it.id == accountId }
+    if (occurrence != null && account != null) arrayListOf(
+     occurrence.displayName(),
+     money((command as? F06Command.Pay)?.minor ?: occurrence.paymentPendingMinor, account.currency),
+     account.name,
+    ) else null
+   } else null
    busy = true; failure = ""
    scope.launch {
-    try { planning.execute(command); loadedPlan = planning.snapshot(planningMonth); drafts.clear(); success = localized("Guardado. Plan y movimientos actualizados."); previousPage() }
+    try {
+     planning.execute(command)
+     loadedPlan = planning.snapshot(planningMonth)
+     drafts.clear()
+     previousPage()
+     if (receipt != null) {
+      if (screen == "upcoming") previousPage()
+      summaryPaymentReceipt = receipt
+      open("summaryPaymentReceipt")
+     } else success = localized("Guardado. Plan y movimientos actualizados.")
+    }
     catch(e:Exception) { failure = userError(e) }
     finally { busy = false }
    }
@@ -445,6 +479,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      }
     } else Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding().padding(16.dp * uiSize.spacingScale), verticalArrangement = Arrangement.spacedBy(12.dp * uiSize.spacingScale)) {
      val summaryHome = screen.isEmpty() && selected == 0
+     val savingsSection = screen == "sectionFinancialSavings"
+     val savingsProjects = screen == "sectionFinancialProjects"
      if (screen.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       CompactRecordAction(localized(if (accountDetail) "← Todos los productos" else "Volver"), enabled = !busy) { back() }
       if (hasDraftForm) CompactRecordAction(localized("Limpiar datos"), enabled = !busy) { confirmClear = true }
@@ -457,15 +493,23 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      )
      if (!summaryHome && !accountDetail) Text(when {
       accountHistoryTitle != null -> accountHistoryTitle
+      screen == "sectionFinancialProjects" -> localized("Proyectos")
       screen.startsWith("section") -> configurationTitle(screen)
       screen.isEmpty() -> Tabs[selected.coerceAtMost(Tabs.lastIndex)]
-      screen == "upcoming" -> localized("Pagos pendientes del mes")
+      screen == "upcoming" -> localized("Próximamente")
+      screen == "summaryPaymentReceipt" -> localized("Pago registrado")
+      screen == "f06pay" && reviewSummaryPayment -> plan.occurrences.find { it.id == subject }
+       ?.let { localized("Registrar pago de {0}", it.displayName()) } ?: localized("Registrar pago")
       screen == "f08" -> localized("Pronóstico de cierre")
       screen == "f10Backup" -> localized("Crear respaldo")
       screen == "f10Restore" -> localized("Restaurar desde respaldo")
       screen == "f10Summary" -> localized("Exportar resumen")
       screen == "correctTransfer" -> localized("Corrección auditada")
       screen == "creditPurchaseReceipt" -> localized("Compra registrada")
+      screen == "apartMoney" -> localized("Apartar dinero")
+      screen == "credit" -> localized("Compra a crédito")
+      screen == "account" && subject == "credit-origin" -> localized("Crear tarjeta")
+      screen == "account" && subject == "summary-first-account" -> localized("Nueva cuenta")
       screen == "f06template" -> {
        val template = plan.templates.filter { it.id == subject }.maxByOrNull { it.version }
        when {
@@ -478,21 +522,32 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen.startsWith("f06") -> f06Title(screen)
       screen.startsWith("f07") -> f07Title(screen)
       else -> actionTitle(screen)
-     }, modifier = Modifier.padding(horizontal = 5.dp, vertical = 6.dp), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+     }, modifier = Modifier.padding(horizontal = if (savingsSection || savingsProjects) 0.dp else 5.dp, vertical = 6.dp),
+      style = if (savingsSection || savingsProjects) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
+      fontWeight = FontWeight.Bold)
      if (!summaryHome && (!ready || busy)) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = localized("Procesando") })
      if (!summaryHome && screen != "f10Summary" && failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error, modifier = Modifier.focusRequester(errorFocus).focusable().semantics { liveRegion = LiveRegionMode.Assertive })
      if (!summaryHome && screen != "f10Summary" && success.isNotEmpty()) Text(success, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-     if (!summaryHome && commitmentError.isNotEmpty() && (screen.startsWith("f07") || screen == "sectionFinancialSavings" || screen == "sectionDebt" || accountDetail || screen == "accountStatements")) {
+     if (!summaryHome && commitmentError.isNotEmpty() && (screen.startsWith("f07") || savingsSection || savingsProjects || screen == "sectionDebt" || accountDetail || screen == "accountStatements")) {
       Text(commitmentError, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
      }
-     val savingsSection = screen == "sectionFinancialSavings"
-     if (screen.isNotEmpty() && !accountSection && !savingsSection && accountHistoryTitle == null) key(formRevision) {
+     if (screen.isNotEmpty() && !accountSection && !savingsSection && !savingsProjects && accountHistoryTitle == null) key(formRevision) {
       if (screen == "creditPurchaseReceipt") {
        CreditPurchaseReceiptContent(creditPurchaseReceipt) {
         val cardId = subject
         previousPage()
         open("credit", cardId)
        }
+      } else if (screen == "summaryPaymentReceipt") {
+       if (summaryPaymentReceipt.size == 3) {
+        val (name, amount, account) = summaryPaymentReceipt
+        Panel { Text(localized("Pagaste {0}", name), color = palette.green.text, style = MaterialTheme.typography.titleMedium) }
+        Panel {
+         Text(localized("Importe: {0}", amount))
+         Text(localized("Cuenta de pago: {0}", account))
+        }
+       }
+       Action(localized("Volver al resumen"), accent = true) { back() }
       } else if (screen == "upcoming") {
        MonthlySummary(currentMonth, currentDay, snapshot, plan, commitmentPlan, projection.result, showAllPayments = true, open = ::open)
       } else if (screen == "sectionAppearance") {
@@ -531,16 +586,16 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        }, plan, commitmentPlan, snapshot, ::open, draft = drafts)
       } else if (screen.startsWith("f10")) {
        if (ready) F10Screen(screen, container.files, busy, { busy = it }, { failure = it }, { success = it })
-      } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() })
+      } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() },reviewPayment = reviewSummaryPayment)
       else if(screen.startsWith("f07")) {
        val formPlan = futureInstallment?.let { future ->
         commitmentPlan.copy(installments = commitmentPlan.installments.filterNot { it.id == future.id } + future)
        } ?: commitmentPlan
        F07Form(screen,subject,formMonth,formPlan,snapshot,drafts,busy,{ failure=it },::submitCommitment,{ back() })
       }
-      else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) }, plan = plan)
+      else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) }, plan = plan, onCreateCard = { open("account", "credit-origin") })
      } else when {
-      screen.isEmpty() && selected == 0 -> MonthlySummary(currentMonth,currentDay,snapshot,plan,commitmentPlan,projection.result, open = ::open)
+      screen.isEmpty() && selected == 0 -> MonthlySummary(currentMonth,currentDay,snapshot,plan,commitmentPlan,projection.result,ready = ready, open = ::open)
       screen.isEmpty() && selected == 1 -> {
        Text(localized("Registrar movimiento"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
        MovementActions(::open)
@@ -616,42 +671,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         }
        }
       }
-      savingsSection -> {
-       Panel {
-        val target = plan.plans.filter { it.month == currentMonth }.maxByOrNull { it.version }
-        Text(localized("Meta Sobrante"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(target?.takeIf { it.targetMinor > 0 }?.let { money(it.targetMinor, it.targetCurrency) } ?: localized("Sin meta"),
-         style = MaterialTheme.typography.headlineSmall)
-        RecordActionGrid(listOf(CompactAction(localized("Configurar Meta Sobrante"), localized("Configurar Meta Sobrante")) { open("f06target") }))
-       }
-       GoldClasp()
-       SavingAndProjectCards(commitmentPlan, snapshot, ::open)
-       Panel {
-        Text(localized("Propósitos con dinero existente"), style = MaterialTheme.typography.titleMedium)
-        RecordActionGrid(listOf(
-         CompactAction(localized("Asignar o crear propósito"), localized("Asignar o crear propósito")) { open("reserve") },
-         CompactAction(localized("Liberar reserva"), localized("Liberar reserva")) { open("release") },
-         CompactAction(localized("Redistribuir entre propósitos"), localized("Redistribuir entre propósitos")) { open("redistribute") },
-         CompactAction(localized("Mover reserva a otra cuenta"), localized("Mover reserva a otra cuenta")) { open("moveReserve") },
-        ))
-       }
-       GoldClasp()
-       snapshot.accounts.filter { it.reserves.isNotEmpty() }.forEachIndexed { index, account ->
-        if (index > 0) GoldClasp()
-        Panel {
-         Text(account.name, style = MaterialTheme.typography.titleMedium)
-         Text(localized("{0} · Sin asignar {1}", account.currency, decimal(account.unassignedMinor)))
-        }
-        account.reserves.forEach { reserve ->
-         GoldClasp()
-         Panel {
-          Text(reserve.name, style = MaterialTheme.typography.titleMedium)
-          Text(money(reserve.minor, account.currency), style = MaterialTheme.typography.bodyMedium)
-         }
-        }
-       }
-       if (snapshot.accounts.none { it.reserves.isNotEmpty() }) Text(localized("Aún no hay reservas. Asigna dinero disponible para comenzar."))
-      }
+      savingsSection -> if (ready) SavingsWorkspace(commitmentPlan, snapshot, ::open)
+      savingsProjects -> if (ready) SavingsProjects(commitmentPlan, snapshot, ::open)
       selected == 2 -> {
        CalculatorEntry(currentMonth) { open("calculator") }
        FinanceMenu(::open)

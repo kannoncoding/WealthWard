@@ -152,44 +152,128 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
  }
 }
 
-@Composable internal fun SavingAndProjectCards(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit) {
+@Composable internal fun SavingsWorkspace(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit) {
  val funds = ledger.funds.filterNot { it.archived }
- Panel {
-  Text(localized("Fondos reservados"), style = MaterialTheme.typography.titleLarge)
-  RecordActionGrid(listOf(
-   CompactAction(localized("Crear propósito"), localized("Crear propósito")) { open("reserve", "") },
-   CompactAction(localized("Crear meta de ahorro"), localized("Crear meta de ahorro")) { open("f07goal", "") },
-   CompactAction(localized("Crear proyecto"), localized("Crear proyecto")) { open("f07project", "") },
-  ))
- }
- funds.filter { it.kind == ReserveFundKind.PURPOSE }.forEach { fund ->
-  RecordCard(fund.name, buildString {
-   appendLine(localized("Propósito"))
-   appendFundAccounts(fund, ledger)
-  }, reserveFundActions(fund, ledger, open))
+ val purposes = funds.filter { it.kind == ReserveFundKind.PURPOSE }
+ val hasSavings = plan.savings.any { status -> funds.any { it.id == savingPurpose(status.goal.id) } }
+ val populated = purposes.isNotEmpty() || hasSavings
+ var showIntents by rememberSaveable { mutableStateOf(false) }
+
+ purposes.forEach { fund ->
+  val canRelease = fund.balances.any { balance ->
+   balance.minor > 0 && ledger.accounts.any { it.id == balance.accountId && !it.archived }
+  }
+  val accounts = fund.balances.filter { it.minor > 0 }.mapNotNull { balance ->
+   ledger.accounts.find { it.id == balance.accountId }?.let { account ->
+    localized("Apartado en {0} · {1}", account.name, money(balance.minor, account.currency))
+   }
+  }
+  SavingsRecord(
+   name = fund.name, summary = accounts.joinToString("\n").ifBlank { localized("Sin dinero apartado") },
+   primaryLabel = if (canRelease) "Liberar dinero" else "Apartar dinero",
+   primary = { open(if (canRelease) "release" else "reserve", fund.id) },
+   actions = reserveFundActions(fund, ledger, open).filterNot {
+    it.shortLabel == localized(if (canRelease) "Retirar" else "Aportar")
+   },
+   details = buildString { appendFundAccounts(fund, ledger) },
+  )
  }
  plan.savings.forEach { status ->
   val goal = status.goal
   val fund = funds.find { it.id == savingPurpose(goal.id) } ?: return@forEach
   val actions = reserveFundActions(fund, ledger, open) +
    recordAction(localized("Registrar aporte externo"), goal.name) { open("f07external", goal.id) }
-  RecordCard(goal.name, buildString {
-   appendLine(localized("{0} · Ahorro propio", goal.group))
-   appendLine(localized("Meta {0} para {1} · Prioridad {2}", money(goal.targetMinor, goal.currency), goal.targetDate, goal.priority))
-   appendLine(localized("Financiado {0}", money(status.fundedMinor, goal.currency)))
-   appendFundAccounts(fund, ledger)
-   appendLine()
-   appendLine(localized("Aporte mensual previsto {0}", money(goal.monthlyMinor, goal.currency)))
-   appendLine(localized("Aportado en el periodo {0}", money(status.contributedThisMonthMinor, goal.currency)))
-   append(localized("Aporte adicional alcanzable en el periodo, estimado: {0}", money(status.attainableThisMonthMinor, goal.currency)))
-  }, actions)
-  status.events.forEach { event ->
-   Text("${event.date} · ${savingActionName(event.action)} · ${money(event.minor, goal.currency)}${event.recipient?.let { " · $it" }.orEmpty()}")
+  SavingsRecord(
+   name = goal.name, summary = localized("Ahorrado · {0} de {1}", money(status.fundedMinor, goal.currency), money(goal.targetMinor, goal.currency)),
+   primaryLabel = "Agregar ahorro", primary = { open("f07contribute", goal.id) },
+   actions = actions.filterNot { it.shortLabel == localized("Aportar") },
+   details = buildString {
+    appendLine(localized("{0} · Ahorro propio", goal.group))
+    appendLine(localized("Meta {0} para {1} · Prioridad {2}", money(goal.targetMinor, goal.currency), goal.targetDate, goal.priority))
+    appendFundAccounts(fund, ledger)
+    appendLine()
+    appendLine(localized("Aporte mensual previsto {0}", money(goal.monthlyMinor, goal.currency)))
+    appendLine(localized("Aportado en el periodo {0}", money(status.contributedThisMonthMinor, goal.currency)))
+    append(localized("Aporte adicional alcanzable en el periodo, estimado: {0}", money(status.attainableThisMonthMinor, goal.currency)))
+    status.events.forEach { event ->
+     appendLine()
+     append("${event.date} · ${savingActionName(event.action)} · ${money(event.minor, goal.currency)}${event.recipient?.let { " · $it" }.orEmpty()}")
+    }
+   },
+  )
+ }
+ if (!populated || showIntents) {
+  SavingsPanel {
+   Text(localized("¿Qué querés hacer?"), style = MaterialTheme.typography.titleLarge)
+   Text(localized("Ahorrá poco a poco para una meta o apartá dinero que ya tenés en una cuenta."),
+    color = savingsMuted(), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp))
+   SavingsAction("Ahorrar para una meta", filled = true) { open("f07goal", "") }
+   SavingsAction("Apartar dinero que ya tengo", filled = true) { open("apartMoney", "") }
+  }
+ } else {
+  SavingsAction("Añadir meta o apartado") { showIntents = true }
+ }
+ SavingsAction("Ver proyectos") { open("sectionFinancialProjects", "") }
+}
+
+@Composable
+private fun SavingsRecord(
+ name: String, summary: String, primaryLabel: String, primary: () -> Unit,
+ actions: List<CompactAction>, details: String,
+) {
+ var expanded by rememberSaveable(name) { mutableStateOf(false) }
+ SavingsPanel {
+  Text(name, style = MaterialTheme.typography.titleLarge)
+  Text(summary, color = savingsMuted(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp))
+  SavingsAction(primaryLabel, filled = true, action = primary)
+  SavingsAction(if (expanded) "Ocultar detalles" else "Ver detalles", filled = true) { expanded = !expanded }
+  if (expanded) {
+   Text(details, style = MaterialTheme.typography.bodyMedium)
+   RecordActionGrid(actions)
   }
  }
+}
+
+@Composable
+private fun savingsMuted() =
+ if (LocalPalette.current.accent == Turquoise) Color(0xFFC7BBA5) else Color(0xFF655C4E)
+
+@Composable
+private fun SavingsPanel(content: @Composable ColumnScope.() -> Unit) {
+ val palette = LocalPalette.current
+ val spacing = LocalUiSize.current.spacingScale
+ val shape = RoundedCornerShape(14.dp * spacing)
+ Column(Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.divider, shape)
+  .padding(13.dp * spacing), verticalArrangement = Arrangement.spacedBy(8.dp * spacing), content = content)
+}
+
+@Composable
+private fun SavingsAction(label: String, filled: Boolean = false, action: () -> Unit) {
+ val palette = LocalPalette.current
+ val spacing = LocalUiSize.current.spacingScale
+ val dark = palette.accent == Turquoise
+ val fill = if (!filled) palette.panel else if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF)
+ val outline = if (dark) Color(0xFF746C5D) else Color(0xFF8A7E68)
+ val shape = RoundedCornerShape(12.dp * spacing)
+ Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(fill).border(1.dp, outline, shape)
+  .clickable(role = Role.Button, onClick = action).padding(horizontal = 10.dp * spacing, vertical = 6.dp),
+  contentAlignment = Alignment.Center) {
+  Text(localized(label), color = palette.ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
+ }
+}
+
+@Composable internal fun SavingsProjects(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit) {
+ val funds = ledger.funds.filter { !it.archived && it.kind == ReserveFundKind.PROJECT }.associateBy { it.id }
+ if (funds.isEmpty()) {
+  SavingsPanel {
+   Text(localized("Todavía no tenés proyectos"), style = MaterialTheme.typography.titleLarge)
+   Text(localized("Tus proyectos aparecerán acá."), color = savingsMuted())
+  }
+ }
+ SavingsAction("Crear proyecto") { open("f07project", "") }
  plan.projects.forEach { status ->
   val project = status.project
-  val fund = funds.find { it.id == projectFundId(project.id) } ?: return@forEach
+  val fund = funds[projectFundId(project.id)] ?: return@forEach
   val goal = plan.savings.find { it.goal.id == project.goalId }?.goal
   RecordCard(project.name, buildString {
    appendLine(localized("{0} · Proyecto", project.group))
