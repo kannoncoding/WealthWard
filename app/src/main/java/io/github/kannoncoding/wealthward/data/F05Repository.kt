@@ -84,6 +84,7 @@ class F05Repository(private val db: WealthDatabase) {
   }
   val subjectId = when(command) {
    is F05Command.EditAccount -> command.accountId
+   is F05Command.DeleteCategory -> command.categoryId
    is F05Command.RenameCategory -> command.categoryId
    is F05Command.EditFund -> command.fundId
    is F05Command.ArchiveFund -> command.fundId
@@ -205,6 +206,7 @@ class F05Repository(private val db: WealthDatabase) {
     metadata.put("hiddenFromSummary", c.hiddenFromSummary)
    state.appendRow("accounts",metadata)
    }
+   is F05Command.DeleteCategory -> state.deleteCategory(c.categoryId)
    is F05Command.RenameCategory -> state.renameCategory(c.categoryId, c.name)
    is F05Command.RenameAccount -> {
     val a=account(c.accountId,state,false); if(c.name.isBlank()) invalid("Account name is required")

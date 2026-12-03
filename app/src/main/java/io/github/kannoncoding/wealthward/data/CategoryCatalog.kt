@@ -34,16 +34,28 @@ internal fun JSONObject.categoryCatalog(): List<LedgerCategory> {
   planning.categoryRows("templates").filter { it.getString("nature") in setOf(PlanNature.FIXED.name, PlanNature.SUBSCRIPTION.name) }
    .forEach { add(if (it.isNull("category")) it.getString("name") else it.getString("category")) }
  }
- return catalog.values.toList()
+ return catalog.values.filterNot { it.id in deletedCategoryIds() }
 }
 
 internal fun JSONObject.saveCategoryCatalog() {
  val categories = categoryCatalog()
- if (categories.isEmpty()) return
+ if (categories.isEmpty() && !has("categories")) return
  put("categories", JSONArray(categories.map { JSONObject().put("id", it.id).put("name", it.name) }))
 }
 
+private fun JSONObject.deletedCategoryIds(): Set<String> {
+ if (!has("deletedCategories")) return emptySet()
+ val rows = getJSONArray("deletedCategories")
+ return List(rows.length()) { rows.getString(it) }.toSet()
+}
+
+internal fun JSONObject.deleteCategory(id: String) {
+ if (categoryCatalog().none { it.id == id }) throw DomainFailure.Invalid("Categoría no encontrada.")
+ put("deletedCategories", JSONArray((deletedCategoryIds() + id).sorted()))
+}
+
 internal fun JSONObject.validateCategoryCatalog() {
+ deletedCategoryIds()
  if (!has("categories")) return
  val rows = getJSONArray("categories")
  val ids = mutableSetOf<String>()

@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -92,13 +93,14 @@ class F08UiTest {
  }
 
  @Test fun summaryShowsCurrentMoneyWithoutIncludingFutureIncome() {
+  val destinations = mutableListOf<Pair<String, String>>()
   val ledger = F05Snapshot(accounts = listOf(
    AccountDetail("bills","bills","Facturas",crc,"CASH",null,false,10000,0,10000,0,emptyList(),null),
    AccountDetail("other","other","Cuenta de apoyo",crc,"CASH",null,false,70000,0,70000,0,emptyList(),null)))
   ui.setContent {
    MaterialTheme {
     Column(Modifier.verticalScroll(rememberScrollState())) {
-     MonthlySummary("2026-10",due,ledger,F06Snapshot(occurrences=listOf(occurrence)),F07Snapshot(),project(input)) { _, _ -> }
+     MonthlySummary("2026-10",due,ledger,F06Snapshot(occurrences=listOf(occurrence)),F07Snapshot(),project(input)) { route, id -> destinations += route to id }
     }
    }
   }
@@ -106,8 +108,10 @@ class F08UiTest {
   ui.onAllNodesWithText("₡600")[0].assertIsDisplayed()
   ui.onNodeWithText("Saldo en cuentas").assertIsDisplayed()
   ui.onNodeWithText("₡800").assertIsDisplayed()
-  ui.onNodeWithText("Próximamente").performScrollTo().assertIsDisplayed()
-  ui.onNodeWithText("Factura de prueba · 4 oct · ₡200").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Próximamente").performScrollTo().performClick()
+  ui.onNodeWithText("Factura de prueba").performScrollTo().performClick()
+  ui.runOnIdle { assertEquals(listOf("upcoming" to "", "f06pay" to occurrence.id), destinations) }
+  ui.onNodeWithContentDescription("Ahorros · Sin datos suficientes").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Pronóstico de cierre").assertDoesNotExist()
  }
 

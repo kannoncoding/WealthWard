@@ -225,6 +225,8 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
    ledger.categories.sortedBy { categoryKey(it.name) }.forEach { category ->
     RecordCard(category.name, "", listOf(recordAction(localized("Editar"), category.name) {
      open("editCategory", category.id)
+    }, recordAction(localized("Eliminar"), category.name) {
+     open("deleteCategory", category.id)
     }))
    }
   }

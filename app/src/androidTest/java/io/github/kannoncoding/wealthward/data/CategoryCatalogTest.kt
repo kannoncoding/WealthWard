@@ -42,6 +42,26 @@ class CategoryCatalogTest {
   } finally { db.close() }
  }
 
+ @Test fun deleteHidesCategoryWithoutChangingHistoryOrBalances(): Unit = runBlocking {
+  val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), WealthDatabase::class.java).build()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.execute(F05Command.CreateAccount("open", "cash", "cash", "Cash", Currency.CRC, "CASH", 10_000, "2026-01-01"))
+   ledger.execute(F05Command.Record("expense", "cash", "EXPENSE", 700, "2026-01-02", "Store", "Food"))
+   val before = ledger.snapshot()
+   val delete = F05Command.DeleteCategory("delete", before.categories.single().id)
+   ledger.execute(delete)
+   ledger.execute(delete)
+   val after = ledger.snapshot()
+   assertTrue(after.categories.isEmpty())
+   assertEquals(before.operations, after.operations)
+   assertEquals(before.accounts, after.accounts)
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(after, ledger.snapshot())
+  } finally { db.close() }
+ }
+
  @Test fun legacyBudgetAliasesDoNotShareSpendingBetweenGroups(): Unit = runBlocking {
   val context = ApplicationProvider.getApplicationContext<Context>()
   val db = Room.inMemoryDatabaseBuilder(context, WealthDatabase::class.java).build()

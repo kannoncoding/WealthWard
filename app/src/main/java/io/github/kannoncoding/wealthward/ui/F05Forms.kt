@@ -255,6 +255,13 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     }
    }
   }
+  "deleteCategory" -> {
+   val category = snapshot.categories.find { it.id == subject } ?: return
+   Text(category.name, style = MaterialTheme.typography.titleLarge)
+   Text(localized("La categoría dejará de aparecer en los selectores. Se conservará en los registros existentes."))
+   saveLabel = localized("Eliminar categoría")
+   command = { F05Command.DeleteCategory(draft.request(), subject) }
+  }
   "editCategory" -> {
    val category = snapshot.categories.find { it.id == subject } ?: return
    f.text("name", localized("Nombre de la categoría"), category.name)

@@ -1,6 +1,8 @@
 package io.github.kannoncoding.wealthward.ui
 
 internal val englishCatalog = mapOf(
+    "Eliminar categoría" to "Delete category",
+    "La categoría dejará de aparecer en los selectores. Se conservará en los registros existentes." to "This category will be removed from pickers. Existing records will keep it.",
     "Empezá por tu primera cuenta" to "Start with your first account",
     "Agregá una cuenta para ver tus saldos y movimientos." to "Add an account to see balances and transactions.",
     "Crear primera cuenta" to "Create your first account",

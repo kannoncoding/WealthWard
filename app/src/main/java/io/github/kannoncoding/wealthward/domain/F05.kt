@@ -83,6 +83,7 @@ data class ImportIssue(val rowId: String, val message: String)
 sealed interface F05Command {
  val requestId: String
  data class CreateAccount(override val requestId: String, val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingMinor: Long, val openingDate: String, val creditLimitMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null, val hiddenFromSummary: Boolean = false): F05Command
+ data class DeleteCategory(override val requestId: String, val categoryId: String): F05Command
  data class RenameCategory(override val requestId: String, val categoryId: String, val name: String): F05Command
  data class RenameAccount(override val requestId: String, val accountId: String, val name: String): F05Command
  data class EditAccount(
