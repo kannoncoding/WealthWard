@@ -282,10 +282,9 @@ private fun BalanceCard(title: String, amounts: Map<Currency, BigDecimal>, avail
 @Composable
 private fun SummaryAction(label: String, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val dark = palette.ink.luminance() > .5f
     val shape = RoundedCornerShape(11.dp * LocalUiSize.current.spacingScale)
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-        .background(if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF))
+        .background(palette.insetButtonFill)
         .border(1.dp, palette.actionOutline, shape).clickable(role = Role.Button, onClick = onClick)
         .padding(horizontal = 13.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)

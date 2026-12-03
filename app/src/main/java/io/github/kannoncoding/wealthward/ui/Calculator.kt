@@ -276,7 +276,7 @@ private fun CalculatorGroupSelection(
 }
 
 private fun calculatorCardButtonFill(dark: Boolean) =
-    if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF)
+    insetButtonFill(dark)
 
 private fun calculatorCardButtonOutline(dark: Boolean) =
     if (dark) Color(0xFF746C5D) else Color(0xFF8A7E68)

@@ -120,7 +120,9 @@ private fun CompactActionGrid(actions: List<CompactAction>) {
 @Composable
 internal fun RecordActionGrid(actions: List<CompactAction>) {
     if (actions.isEmpty()) return
-    ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.accent, Int.MAX_VALUE)
+    val palette = LocalPalette.current
+    val color = if (LocalCardSurface.current != null) palette.insetAccent else palette.accent
+    ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, color, Int.MAX_VALUE)
 }
 
 @Composable
@@ -188,10 +190,11 @@ internal fun RecordCard(
 @Composable
 internal fun outlineActionColors(): ButtonColors {
     val palette = LocalPalette.current
+    val fill = if (LocalCardSurface.current == null) palette.panel else palette.insetButtonFill
     return ButtonDefaults.outlinedButtonColors(
-        containerColor = palette.panel,
+        containerColor = fill,
         contentColor = palette.ink,
-        disabledContainerColor = palette.panel,
+        disabledContainerColor = fill,
         disabledContentColor = palette.ink.copy(alpha = .45f),
     )
 }

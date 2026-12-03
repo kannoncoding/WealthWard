@@ -151,8 +151,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
    Button(
     onClick = onCreateCard, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     colors = ButtonDefaults.buttonColors(
-     containerColor = if (palette.accent == Turquoise) androidx.compose.ui.graphics.Color(0xFF514F4F)
-      else androidx.compose.ui.graphics.Color(0xFFDCCCAF),
+     containerColor = palette.insetButtonFill,
      contentColor = palette.ink,
     ),
    ) { Text(localized("Crear tarjeta")) }

@@ -243,8 +243,10 @@ private fun SavingsPanel(content: @Composable ColumnScope.() -> Unit) {
  val palette = LocalPalette.current
  val spacing = LocalUiSize.current.spacingScale
  val shape = RoundedCornerShape(14.dp * spacing)
- Column(Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.divider, shape)
-  .padding(13.dp * spacing), verticalArrangement = Arrangement.spacedBy(8.dp * spacing), content = content)
+ androidx.compose.runtime.CompositionLocalProvider(LocalCardSurface provides palette.panel) {
+  Column(Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.divider, shape)
+   .padding(13.dp * spacing), verticalArrangement = Arrangement.spacedBy(8.dp * spacing), content = content)
+ }
 }
 
 @Composable
@@ -252,7 +254,7 @@ private fun SavingsAction(label: String, filled: Boolean = false, action: () -> 
  val palette = LocalPalette.current
  val spacing = LocalUiSize.current.spacingScale
  val dark = palette.accent == Turquoise
- val fill = if (!filled) palette.panel else if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF)
+ val fill = if (filled || LocalCardSurface.current != null) palette.insetButtonFill else palette.panel
  val outline = if (dark) Color(0xFF746C5D) else Color(0xFF8A7E68)
  val shape = RoundedCornerShape(12.dp * spacing)
  Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(fill).border(1.dp, outline, shape)
@@ -533,7 +535,7 @@ private fun DebtReviewListItem(title: String, subtitle: String, action: () -> Un
    Spacer(Modifier.height(16.dp))
    DebtReviewText(subtitle, 17, 23, weight = FontWeight.Bold)
   }
-  DebtReviewButton(localized("Ver detalle"), Modifier.width(108.dp), action = action)
+  DebtReviewButton(localized("Ver detalle"), Modifier.width(108.dp), fill = insetButtonFill(dark = true), action = action)
  }
 }
 

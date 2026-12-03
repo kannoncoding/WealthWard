@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -100,6 +101,13 @@ internal fun WealthPalette.balanceColor(sign: Int) = when {
 }
 
 internal val LocalPalette = staticCompositionLocalOf { light }
+internal val LocalCardSurface = staticCompositionLocalOf<Color?> { null }
+
+internal fun insetButtonFill(dark: Boolean): Color = if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF)
+
+internal val WealthPalette.insetButtonFill: Color get() = insetButtonFill(ink.luminance() > .5f)
+internal val WealthPalette.insetAccent: Color
+    get() = if (ink.luminance() > .5f) Color(0xFF57E2D6) else Color(0xFF005F5D)
 internal val LocalUiSize = staticCompositionLocalOf { UiSize.STANDARD }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -164,10 +172,12 @@ internal fun Modifier.actionSurface(
 ): Modifier {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius.dp * LocalUiSize.current.spacingScale)
+    val card = LocalCardSurface.current
+    val baseFill = if (card == null) palette.panel else palette.insetButtonFill
     val fill = when {
-        enabled && accent -> palette.selection.background
-        enabled && selected -> palette.accent.copy(alpha = .12f).compositeOver(palette.panel)
-        else -> palette.panel
+        enabled && accent -> palette.selection.background.takeUnless { it == card } ?: baseFill
+        enabled && selected -> palette.accent.copy(alpha = .12f).compositeOver(baseFill)
+        else -> baseFill
     }
     val outline = when {
         !enabled -> palette.actionOutline.copy(alpha = .45f)
@@ -181,8 +191,10 @@ internal fun Modifier.actionSurface(
 @Composable
 internal fun Panel(modifier: Modifier = Modifier, color: Color = LocalPalette.current.panel, content: @Composable ColumnScope.() -> Unit) {
     val spacing = LocalUiSize.current.spacingScale
-    Column(Modifier.fillMaxWidth().panelShape(color, radius = 11).then(modifier).padding(16.dp * spacing),
-        verticalArrangement = Arrangement.spacedBy(8.dp * spacing), content = content)
+    CompositionLocalProvider(LocalCardSurface provides color) {
+        Column(Modifier.fillMaxWidth().panelShape(color, radius = 11).then(modifier).padding(16.dp * spacing),
+            verticalArrangement = Arrangement.spacedBy(8.dp * spacing), content = content)
+    }
 }
 
 @Composable

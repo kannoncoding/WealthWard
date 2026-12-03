@@ -227,7 +227,7 @@ internal val englishCatalog = mapOf(
     "Periodo de financiación: {0}" to "Funding period: {0}",
     "Anulación" to "Reversal",
     "Gestionar ingresos recurrentes" to "Manage recurring income",
-    "Gestionar gastos recurrentes" to "Manage recurring expenses",
+    "Editar gastos recurrentes" to "Edit recurring expenses",
     "No se puede cambiar la cuenta de esta conciliación." to "The reconciliation account cannot be changed.",
     "Conciliación inexistente." to "Reconciliation not found.",
     "Esta conciliación ya generó un ajuste." to "This reconciliation already generated an adjustment.",

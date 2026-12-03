@@ -163,8 +163,8 @@ private fun CreditLinkButton(label: String, enabled: Boolean, onClick: () -> Uni
   onClick = onClick,
   enabled = enabled,
   colors = ButtonDefaults.buttonColors(
-   containerColor = Color(0xFF514F4F),
-   contentColor = Color(0xFFDCCCAF),
+   containerColor = LocalPalette.current.insetButtonFill,
+   contentColor = LocalPalette.current.ink,
   ),
   modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
  ) { Text(label) }

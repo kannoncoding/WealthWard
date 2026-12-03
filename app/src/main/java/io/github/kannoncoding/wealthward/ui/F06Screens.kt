@@ -186,13 +186,8 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
   "sectionBills" -> {
    Action(localized("Crear un nuevo gasto")) { open("f06template", "FIXED") }
    Action(localized("Crear una suscripción")) { open("f06template", "SUBSCRIPTION") }
-   GoldClasp()
-   ExpenseSectionTitle(localized("Lista de gastos fijos y suscripciones"))
-   OccurrenceMonth(month, changeMonth)
-   MonthlyOccurrenceCards(plan.occurrences.filter { it.nature in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION) },
-    month, plan, ledger) { occurrenceActions(it, open) }
    var settings by remember { mutableStateOf(false) }
-   if (plan.templates.isNotEmpty()) Action(localized("Gestionar gastos recurrentes")) { settings = !settings }
+   if (plan.templates.isNotEmpty()) Action(localized("Editar gastos recurrentes")) { settings = !settings }
    if (settings) plan.templates.groupBy { it.id }.values.forEachIndexed { index, versions ->
     if (index > 0) GoldClasp()
     val item=versions.maxBy { it.version }
@@ -214,6 +209,11 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
    Action(localized("Editar presupuesto por categoría")) { open("f06budget", "") }
    Action(localized("Preparar otro mes")) { open("f06copy", "") }
    Action(localized("Ajustar pronóstico")) { open("f08", "") }
+   GoldClasp()
+   ExpenseSectionTitle(localized("Lista de gastos fijos y suscripciones"))
+   OccurrenceMonth(month, changeMonth)
+   MonthlyOccurrenceCards(plan.occurrences.filter { it.nature in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION) },
+    month, plan, ledger) { occurrenceActions(it, open) }
   }
   "sectionDebt" -> {
    TermDebtCards(commitments, ledger, open) { debtId ->

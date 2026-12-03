@@ -700,7 +700,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   verticalAlignment = Alignment.CenterVertically,
   horizontalArrangement = if (menu) Arrangement.SpaceBetween else Arrangement.Center) {
   Text(title, modifier = if (menu) Modifier.weight(1f) else Modifier,
-   color = (if (accent) p.selection.text else if (accentText) p.accent else p.ink).copy(alpha = if (enabled) 1f else .5f),
+   color = (if (accent) p.selection.text else if (accentText && LocalCardSurface.current != null) p.insetAccent else if (accentText) p.accent else p.ink).copy(alpha = if (enabled) 1f else .5f),
    fontWeight = FontWeight.SemiBold)
   if (menu) Text("›", modifier = Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.titleLarge)
  }
