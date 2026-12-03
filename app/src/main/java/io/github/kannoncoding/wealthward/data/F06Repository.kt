@@ -198,7 +198,18 @@ class F06Repository(private val db:WealthDatabase) {
   var state=load(); var p=planning(state)
   when(val c=command) {
    is F06Command.SavePlan -> { validatePlan(c.plan); if(c.plan.version!=(p.rows("plans").filter { it.getString("month")==c.plan.month }.maxOfOrNull { it.getInt("version") } ?: 0)+1) fail("Plan versions must advance sequentially"); if(p.rows("plans").any { it.getString("month")==c.plan.month && it.getInt("version")==c.plan.version }) fail("Plan version already exists"); p.appendRow("plans",json(c.plan)) }
-   is F06Command.SaveTemplate -> { validateTemplate(c.template); val history=p.rows("templates").filter { it.getString("id")==c.template.id }; if(history.any { it.getInt("version")==c.template.version } || (history.maxOfOrNull { it.getInt("version") } ?: 0)+1!=c.template.version) fail("Template versions must advance sequentially"); val anchored=c.template.copy(anchorMonth=history.firstOrNull()?.getString("anchorMonth") ?: c.template.anchorMonth); p.appendRow("templates",json(anchored)); p.rows("opened").map { it.getString("month") }.forEach { generate(p,it) } }
+   is F06Command.SaveTemplate -> {
+    validateTemplate(c.template)
+    val history = p.rows("templates").filter { it.getString("id") == c.template.id }
+    if ((history.maxOfOrNull { it.getInt("version") } ?: 0) + 1 != c.template.version)
+     fail("Template versions must advance sequentially")
+    val revision = c.template.copy(anchorMonth = history.firstOrNull()?.getString("anchorMonth") ?: c.template.anchorMonth)
+    p.appendRow("templates", json(revision))
+    val operations = state.rows("operations").map(ledger::operation)
+    p.rows("opened").forEach { opened ->
+     generate(p, opened.getString("month"), revision, operations)
+    }
+   }
    is F06Command.SaveSalary -> {
     val salary = c.salary
     validateSalary(salary)
@@ -302,7 +313,10 @@ class F06Repository(private val db:WealthDatabase) {
  private suspend fun account(id:String?,currency:Currency,allowCard:Boolean=false) { if(id==null) return; val a=ledger.snapshot().accounts.find { it.id==id } ?: fail("Unknown account"); if(a.currency!=currency || (a.kind!="CASH" && (!allowCard || a.kind!="LIABILITY")) || a.archived) fail("Choose an active cash account in the native currency") }
  private suspend fun validatePlan(v:PeriodPlan) { validateCategories(v, normalized = true); YearMonth.parse(v.month); LocalDate.parse(v.effectiveDate); if(v.version<1 || v.targetMinor<0 || v.rows.map { it.id }.distinct().size!=v.rows.size) fail("Invalid plan"); v.rows.forEach { if(it.id.isBlank() || it.name.isBlank() || it.group.isBlank() || it.minor<0) fail("Invalid plan row"); account(it.suggestedAccountId,it.currency) } }
  private suspend fun validateTemplate(t:RecurringTemplate) { YearMonth.parse(t.effectiveMonth); YearMonth.parse(t.anchorMonth); if(t.nature !in setOf(PlanNature.FIXED,PlanNature.SUBSCRIPTION,PlanNature.INCOME)) fail("Use reserve financing or account settlement for this financial nature"); if(t.category?.isBlank() == true || t.id.isBlank() || t.name.isBlank() || t.group.isBlank() || t.version<1 || t.minor<0 || t.day !in 1..31 || t.secondDay !in 1..31 || t.intervalMonths<1 || t.monthlyContributionMinor<0) fail("Invalid recurrence"); PlanningMath.ownShare(t.householdTotalMinor ?: t.minor,t.ownPercent,t.ownFixedMinor); account(t.suggestedAccountId,t.currency,t.nature!=PlanNature.INCOME) }
- private fun generate(p:JSONObject,month:String) {
+ private fun generate(
+  p: JSONObject, month: String, editedTemplate: RecurringTemplate? = null,
+  operations: List<OperationDetail> = emptyList(),
+ ) {
   val ym=YearMonth.parse(month)
   val today = LocalDate.now(BusinessTime.zone)
   val currentOrFuture = ym >= YearMonth.from(today)
@@ -327,6 +341,12 @@ class F06Repository(private val db:WealthDatabase) {
     else if (canRevise(old) && (old.getInt("templateVersion") != revision.version || old.optBoolean("suppressed"))) {
      row.put("financingMonth", old.getString("financingMonth"))
      row.keys().forEach { old.put(it, row.get(it)) }
+    } else if (currentOrFuture && revision == editedTemplate && !old.optBoolean("suppressed") &&
+     revision.nature in setOf(PlanNature.FIXED, PlanNature.SUBSCRIPTION) &&
+     revision.nature.name == old.getString("nature") && revision.currency.name == old.getString("currency") &&
+     day.toString() != old.getString("dueDate") && occurrence(p, old, operations).paymentPendingMinor > 0L) {
+     // Reschedule the remainder while retaining the revision that defines its booked amounts.
+     old.put("dueDate", day.toString())
     }
    }
   }

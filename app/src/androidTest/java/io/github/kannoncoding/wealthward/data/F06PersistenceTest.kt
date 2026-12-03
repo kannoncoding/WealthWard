@@ -17,6 +17,32 @@ class F06PersistenceTest {
  private suspend fun F05Repository.cash(amount:Long=50000000,id:String="cash",currency:Currency=Currency.CRC,kind:String="CASH") { execute(F05Command.CreateAccount("create:$id",id,id,"Account $id",currency,kind,amount,"2026-01-01")) }
  private fun bill(id:String="bill",minor:Long=2500000,month:String="2027-01",frequency:Recurrence=Recurrence.MONTHLY)=RecurringTemplate(id,1,"Service $id","Essentials",PlanNature.FIXED,minor,Currency.CRC,month,frequency,31,suggestedAccountId="cash")
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Expected invalid command") } catch (_:DomainFailure) {} }
+ @Test fun editingCurrentDueDayAfterPartialPaymentKeepsThePaymentAndChangesTheRemainderDate(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   val month = java.time.YearMonth.now(BusinessTime.zone)
+   val template = bill(minor = 25_000L, month = month.toString()).copy(day = 1)
+   repo.planning.execute(F06Command.SaveTemplate("first", template))
+   repo.planning.execute(F06Command.OpenPeriod("open", month.toString()))
+   val original = repo.planning.snapshot(month.toString()).occurrences.single()
+   val postedDate = month.atDay(1).toString()
+   repo.planning.execute(F06Command.Pay("partial", original.id, "cash", 5_000L, postedDate))
+   val paid = repo.planning.snapshot(month.toString()).occurrences.single()
+   val revision = F06Command.SaveTemplate("reschedule", template.copy(version = 2, day = 20, reason = "New due day"))
+   repo.planning.execute(revision)
+   repo.planning.execute(revision)
+   val updated = paid.copy(dueDate = month.atDay(20).toString(),
+    overdue = month.atDay(20) < java.time.LocalDate.now(BusinessTime.zone))
+   assertEquals(updated, repo.planning.snapshot(month.toString()).occurrences.single())
+   assertEquals(20_000L, updated.paymentPendingMinor)
+   assertEquals(postedDate, repo.workspace.snapshot().operations.single().date)
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(updated, repo.planning.snapshot(month.toString()).occurrences.single())
+  } finally { db.close() }
+ }
+
  @Test fun creditPurchaseAppliesOnlySelectedAmountAndRefundReopensExpense(): Unit = runBlocking {
   val db = database()
   try {
