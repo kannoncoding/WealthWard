@@ -163,7 +163,7 @@ class F06Repository(private val db:WealthDatabase) {
    val fund = funds[savingPurpose(goal.id)]
    if(fund?.archived==true || fund?.preferredAccountId in hidden) null else {
     val overrides = savingRows.filter { matchesGoal(it,original) }
-    goal.currency to if(overrides.isEmpty()) goal.monthlyMinor else checkedSum(overrides.map { it.minor })
+    goal.currency to if(overrides.isEmpty()) (goal.monthlyMinor ?: 0L) else checkedSum(overrides.map { it.minor })
    }
   } + savingRows.filter { row -> goals.none { matchesGoal(row,it) } }.map { it.currency to it.minor }
   val savings = amounts.groupBy({ it.first },{ it.second }).mapValues { (_, rows) -> checkedSum(rows) }

@@ -16,9 +16,9 @@ internal fun JSONObject.editedGoal(goal: SavingGoal): SavingGoal {
         name = profile.optString("name", goal.name),
         group = profile.optString("group", goal.group),
         targetMinor = profile.optLong("targetMinor", goal.targetMinor),
-        targetDate = profile.optString("targetDate", goal.targetDate),
+        targetDate = if (profile.has("targetDate")) profile.f07Text("targetDate") else goal.targetDate,
         priority = profile.optInt("priority", goal.priority),
-        monthlyMinor = profile.optLong("monthlyMinor", goal.monthlyMinor),
+        monthlyMinor = if (profile.has("monthlyMinor")) profile.f07OptionalLong("monthlyMinor") else goal.monthlyMinor,
     )
 }
 
@@ -81,9 +81,9 @@ internal fun JSONObject.editReserveFund(id: String, details: ReserveFundDetails,
     if (fund.kind != ReserveFundKind.PURPOSE &&
         (details.group.isNullOrBlank() || (details.targetMinor ?: 0L) <= 0L)) f07Invalid("Enter a group and a positive target")
     if (fund.kind == ReserveFundKind.SAVING) {
-        if ((details.priority ?: 0) <= 0 || (details.monthlyMinor ?: -1L) < 0L || details.targetDate == null)
+        if ((details.priority ?: 0) <= 0 || (details.monthlyMinor ?: 0L) < 0L)
             f07Invalid("Enter valid savings planning details")
-        LocalDate.parse(details.targetDate)
+        details.targetDate?.let(LocalDate::parse)
     }
     val profile = ensureFundProfile(id).put("name", details.name.trim())
         .put("preferredAccountId", details.preferredAccountId ?: JSONObject.NULL)
@@ -91,7 +91,7 @@ internal fun JSONObject.editReserveFund(id: String, details: ReserveFundDetails,
         profile.put("group", details.group).put("targetMinor", details.targetMinor)
     }
     if (fund.kind == ReserveFundKind.SAVING) {
-        profile.put("targetDate", details.targetDate).put("priority", details.priority).put("monthlyMinor", details.monthlyMinor)
+        profile.put("targetDate", details.targetDate ?: JSONObject.NULL).put("priority", details.priority).put("monthlyMinor", details.monthlyMinor ?: JSONObject.NULL)
     }
 }
 

@@ -359,7 +359,7 @@ class F08Repository(private val db: WealthDatabase) {
                 return@map Money(contribution, goal.currency)
             }
             val goalPlan = savingRows.filter { matchesGoal(it, original) }
-            val planned = if (goalPlan.isEmpty()) goal.monthlyMinor else goalPlan.sumMinor { it.minor }
+            val planned = if (goalPlan.isEmpty()) (goal.monthlyMinor ?: 0L) else goalPlan.sumMinor { it.minor }
             plannedSaving += Money(planned, goal.currency)
             val reserved = if (historical) null else goalFunds[savingPurpose(goal.id)]?.balances?.sumMinor { it.minor }
             val outstanding = (planned - contribution).coerceAtLeast(0).let {

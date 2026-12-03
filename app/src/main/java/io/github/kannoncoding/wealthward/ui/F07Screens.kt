@@ -189,12 +189,12 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
    actions = actions.filterNot { it.shortLabel == localized("Aportar") },
    details = buildString {
     appendLine(localized("{0} · Ahorro propio", goal.group))
-    appendLine(localized("Meta {0} para {1} · Prioridad {2}", money(goal.targetMinor, goal.currency), goal.targetDate, goal.priority))
+    appendLine(localized("Meta {0} para {1} · Prioridad {2}", money(goal.targetMinor, goal.currency), goal.targetDate?.let(::ledgerDate) ?: localized("Sin fecha objetivo"), goal.priority))
     appendFundAccounts(fund, ledger)
     appendLine()
-    appendLine(localized("Aporte mensual previsto {0}", money(goal.monthlyMinor, goal.currency)))
+    appendLine(goal.monthlyMinor?.let { localized("Aporte mensual previsto {0}", money(it, goal.currency)) } ?: localized("Aporte mensual sin definir"))
     appendLine(localized("Aportado en el periodo {0}", money(status.contributedThisMonthMinor, goal.currency)))
-    append(localized("Aporte adicional alcanzable en el periodo, estimado: {0}", money(status.attainableThisMonthMinor, goal.currency)))
+    if (goal.monthlyMinor != null) append(localized("Aporte adicional alcanzable en el periodo, estimado: {0}", money(status.attainableThisMonthMinor, goal.currency)))
     status.events.forEach { event ->
      appendLine()
      append("${event.date} · ${savingActionName(event.action)} · ${money(event.minor, goal.currency)}${event.recipient?.let { " · $it" }.orEmpty()}")
@@ -445,19 +445,29 @@ internal fun DebtArchiveScreen(
    when (screen) {
     "sectionDebt" -> {
      Spacer(Modifier.height(26.dp))
-     DebtReviewText(localized("Deudas activas"), 17, 23, weight = FontWeight.Bold)
-     Spacer(Modifier.height(14.dp))
-     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      plan.debts.forEach { debt ->
-       DebtReviewListItem(debt.debt.name, debtReviewMoney(debt.principalMinor, debt.debt.currency)) {
-        open("debtDetail", debt.debt.id)
+     val firstDebt = plan.debts.isEmpty() && plan.archivedDebts.isEmpty()
+     val palette = LocalPalette.current
+     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+      if (plan.debts.isEmpty()) {
+       Panel {
+        Text(localized("Todavía no tenés deudas activas."), style = MaterialTheme.typography.titleMedium)
+        Text(localized("Agregá una deuda para organizar sus cuotas y vencimientos."), style = MaterialTheme.typography.bodyMedium)
        }
       }
+      DebtReviewButton(localized(if (firstDebt) "Crear mi primera deuda" else "Crear deuda"),
+       Modifier.fillMaxWidth(), fill = palette.accent, ink = Color(0xFF151515)) { open("f07debt", "") }
+      if (plan.debts.isNotEmpty()) {
+       Text(localized("Deudas activas"), style = MaterialTheme.typography.titleMedium)
+       plan.debts.forEach { debt ->
+        DebtReviewListItem(debt.debt.name, debtReviewMoney(debt.principalMinor, debt.debt.currency)) {
+         open("debtDetail", debt.debt.id)
+        }
+       }
+      }
+      if (plan.archivedDebts.isNotEmpty()) {
+       DebtReviewButton(localized("Historial de deudas eliminadas"), Modifier.fillMaxWidth()) { open("debtArchiveHistory", "") }
+      }
      }
-     Spacer(Modifier.height(21.dp))
-     DebtReviewButton(localized("Historial de deudas eliminadas"), Modifier.fillMaxWidth()) { open("debtArchiveHistory", "") }
-     Spacer(Modifier.height(20.dp))
-     DebtReviewButton(localized("Crear deuda"), Modifier.fillMaxWidth()) { open("f07debt", "") }
     }
     "debtDetail" -> if (status != null) {
      val debt = status.debt

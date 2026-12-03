@@ -523,7 +523,7 @@ private val projectionComponentNames get() = mapOf(
   } else Text(localized("El movimiento ya no aparece en el registro actual."))
   ProjectionSource.GOAL -> if (goal != null) InfoCard(goal.goal.name, listOf(
    localized("Meta {0}", money(goal.goal.targetMinor, goal.goal.currency)),
-   localized("Aporte mensual previsto {0}", money(goal.goal.monthlyMinor, goal.goal.currency)),
+   goal.goal.monthlyMinor?.let { localized("Aporte mensual previsto {0}", money(it, goal.goal.currency)) } ?: localized("Aporte mensual sin definir"),
    localized("Ahorro financiado actual {0}", money(goal.fundedMinor, goal.goal.currency)),
   ).joinToString("\n"), 0) else Text(localized("La meta ya no aparece en el registro actual."))
   ProjectionSource.PLAN -> if (row != null) InfoCard(row.name,

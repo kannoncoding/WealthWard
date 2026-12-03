@@ -207,8 +207,8 @@ internal fun validateCommitmentRestore(
     val goals = data.f07Rows("goals").map { row ->
         row.savingGoal().also { goal ->
             checkRequest(F07Command.SaveGoal(row.getString("requestId"), goal))
-            LocalDate.parse(goal.targetDate)
-            if (goal.name.isBlank() || goal.group.isBlank() || goal.targetMinor <= 0 || goal.priority < 1 || goal.monthlyMinor < 0) invalid()
+            goal.targetDate?.let(LocalDate::parse)
+            if (goal.name.isBlank() || goal.group.isBlank() || goal.targetMinor <= 0 || goal.priority < 1 || (goal.monthlyMinor ?: 0L) < 0) invalid()
         }
     }
     val purposes = goals.associateBy { savingPurpose(it.id) }

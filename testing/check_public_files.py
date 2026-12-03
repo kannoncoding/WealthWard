@@ -13,6 +13,14 @@ ALLOWED = set("""
 app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountOrder.kt
 app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png
 app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_autorizar_retencion.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_compra_acredito.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_conversion_crc_usd.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_pagar_tarjeta.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_registrar_gasto.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_registrar_ingreso.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_retirar_efectivo.png
+app/src/main/res/drawable-xxhdpi/ic_ww_movement_transferir.png
 app/src/main/java/io/github/kannoncoding/wealthward/ui/Calculator.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/CreditPurchaseRecurringLink.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/CalculatorUiTest.kt
@@ -121,6 +129,14 @@ settings.gradle.kts
 testing/check_public_files.py
 """.split())
 BINARY_SHA256 = {
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_autorizar_retencion.png": "8b599193d456ca128f0720d975439e22c18cb708de278d5efa5d8c4a80c18bbc",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_compra_acredito.png": "f52ec499773e23de2773b36ec56d37b31ce5a35d75e48ed223593d79502186b9",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_conversion_crc_usd.png": "5bba851c6de77aa4abb910a42ea0ac56b074edc8e4aee1b7cc79217efda4b4b4",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_pagar_tarjeta.png": "460a7e1f2528093cff8d8f325032391e31b6a2d3009dcdfe7390d9684e14d033",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_registrar_gasto.png": "246153680075866836b1ce69673e5a282d1cd51bbbfda7213f3d55ed85abe894",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_registrar_ingreso.png": "e8a471dab5eb63b74b80a4728b88f2c46b2fea8e75b4eeed53bbe9b54b236aba",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_retirar_efectivo.png": "4d4d6f94a4d9c88eba1e1683c4a188cc6d02ecaa32bd08f1d6b3a94faed5e161",
+    "app/src/main/res/drawable-xxhdpi/ic_ww_movement_transferir.png": "d9e01c16eb9a978053fea567f3c8ee0f11fa798f1bfe78674808f6927bfb32f0",
     "app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png": "85bb535e05b8642844cb0ef0172cb47d1fd7b20c80df97ebab45e105af2b4d77",
     "app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png": "13cdb6d330f91e11e932f8ae66317ce0b0b418ae7122edaa8f51f5af00587c27",
     "app/src/main/res/drawable-nodpi/wealthward_launcher_art.png":

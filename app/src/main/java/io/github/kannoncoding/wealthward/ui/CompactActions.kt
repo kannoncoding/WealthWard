@@ -11,7 +11,6 @@ import io.github.kannoncoding.wealthward.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,12 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,17 +46,45 @@ internal fun recordAction(title: String, subject: String, enabled: Boolean = tru
 
 @Composable
 internal fun MovementActions(open: (String, String) -> Unit) {
-    CompactActionGrid(listOf(
-        CompactAction(localized("Registrar ingreso"), localized("Registrar\ningreso")) { open("income", "") },
-        CompactAction(localized("Compra con tarjeta de crédito"), localized("Compra\na crédito")) { open("credit", "") },
-        CompactAction(localized("Pagar tarjeta de crédito"), localized("Pagar\ntarjeta")) { open(CARD_PAYMENT_OPTIONS, "") },
-        CompactAction(localized("Transferencia entre cuentas"), localized("Transferencia\nentre cuentas")) { open("transfer", "") },
-        CompactAction(localized("Retirar efectivo"), localized("Retirar\nefectivo")) { open("withdraw", "") },
-        CompactAction(localized("Conversión CRC / USD"), localized("Cambio\nCRC / USD")) { open("fx", "") },
-        CompactAction(localized("Autorizar retención pendiente"), localized("Autorizar\nretención")) { open("hold", "") },
-    ))
+    val palette = LocalPalette.current
+    val spacing = LocalUiSize.current.spacingScale
+    val actions = listOf(
+        MovementAction(localized("Registrar gasto"), R.drawable.ic_ww_movement_registrar_gasto, "expense"),
+        MovementAction(localized("Registrar ingreso"), R.drawable.ic_ww_movement_registrar_ingreso, "income"),
+        MovementAction(localized("Compra a crédito"), R.drawable.ic_ww_movement_compra_acredito, "credit", localized("Compra con tarjeta de crédito")),
+        MovementAction(localized("Pagar tarjeta"), R.drawable.ic_ww_movement_pagar_tarjeta, CARD_PAYMENT_OPTIONS, localized("Pagar tarjeta de crédito")),
+        MovementAction(localized("Transferir"), R.drawable.ic_ww_movement_transferir, "transfer", localized("Transferencia entre cuentas")),
+        MovementAction(localized("Retirar efectivo"), R.drawable.ic_ww_movement_retirar_efectivo, "withdraw"),
+        MovementAction(localized("Conversión CRC / USD"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
+        MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),
+    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp * spacing)) {
+        actions.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp * spacing)) {
+                row.forEach { action ->
+                    val primary = action.route == "expense"
+                    val layout = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                    val surface = if (primary) layout.panelShape(Turquoise, radius = 11) else layout.actionSurface(radius = 11)
+                    Row(
+                        surface.clickable(role = Role.Button) { open(action.route, "") }
+                            .semantics { contentDescription = action.accessibilityLabel }
+                            .padding(horizontal = 10.dp * spacing, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp * spacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(action.icon), null, Modifier.size(if (primary) 18.dp else 20.dp),
+                            tint = if (primary) Color(0xFF151515) else palette.accent)
+                        Text(action.label, modifier = Modifier.weight(1f).clearAndSetSemantics { },
+                            color = if (primary) Color(0xFF151515) else palette.ink,
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
 }
 
+private data class MovementAction(val label: String, val icon: Int, val route: String, val accessibilityLabel: String = label)
 @Composable
 internal fun AccountActions(actions: List<CompactAction>) {
     ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.ink, Int.MAX_VALUE)
@@ -91,28 +116,6 @@ internal fun AccountMonthActions(open: (String) -> Unit) {
                     style = MaterialTheme.typography.labelMedium)
             }
         }
-    }
-}
-
-@Composable
-private fun CompactActionGrid(actions: List<CompactAction>) {
-    val palette = LocalPalette.current
-    val spacing = LocalUiSize.current.spacingScale
-    val gap = 6.dp * spacing
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelMedium
-    val labelWidth = actions.maxOfOrNull { action ->
-        textMeasurer.measure(action.shortLabel, style = labelStyle, softWrap = false).size.width
-    } ?: 0
-    val readableCell = (with(density) { labelWidth.toDp() } + 8.dp).coerceAtLeast(48.dp)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = when {
-            maxWidth >= readableCell * 4 + gap * 3 -> 4
-            maxWidth >= readableCell * 2 + gap -> 2
-            else -> 1
-        }
-        ActionGridRows(actions, columns, gap, palette.ink, if (columns == 1) Int.MAX_VALUE else 2)
     }
 }
 

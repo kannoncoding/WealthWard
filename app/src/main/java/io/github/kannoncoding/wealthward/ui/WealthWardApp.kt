@@ -349,6 +349,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        this.scope = "credit:${android.net.Uri.encode(subject)}"
        set("account", command.id)
       }
+     } else if (command is F05Command.CreateAccount && screen == "account" && subject.startsWith("saving-origin:")) {
+      previousPage()
+      Drafts(saved, draftPreferences).apply {
+       this.scope = "f07contribute:${android.net.Uri.encode(subject)}:$formMonth"
+       set("account", command.id)
+      }
      } else if (command is F05Command.ReorderAccounts) {
       previousPage()
       val firstExpenseAccount = command.accountIds.firstOrNull { id ->
@@ -618,7 +624,9 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        val formPlan = futureInstallment?.let { future ->
         commitmentPlan.copy(installments = commitmentPlan.installments.filterNot { it.id == future.id } + future)
        } ?: commitmentPlan
-       F07Form(screen,subject,formMonth,formPlan,snapshot,drafts,busy,{ failure=it },::submitCommitment,{ back() })
+       F07Form(screen,subject,formMonth,formPlan,snapshot,drafts,busy,{ failure=it },::submitCommitment,{ back() },
+        createSavingsAccount = { currency -> open("account", "saving-origin:${currency.name}") },
+        createDebtAccount = { currency -> open("account", "debt-origin:${currency.name}") })
       }
       else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) }, plan = plan, onCreateCard = { open("account", "credit-origin") })
      } else when {
@@ -635,6 +643,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          (listOf(operation.historyTitle(), operation.date, ledgerDate(operation.date), operation.notes).any { it.contains(filter.trim(), true) } ||
           operation.matchesCategory(filter.trim()))
        }
+       MovementActions(::open)
        if (historyExists || snapshot.holds.isNotEmpty()) {
         Text(ledgerMonth(month), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -649,7 +658,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         }
         GoldClasp()
        }
-       Action(localized("Registrar gasto"), accent = true) { open("expense") }
        if (historyExists) {
         OutlinedTextField(filter, { filter = it }, label = { Text(localized("Filtrar historial: comercio, fecha o categoría")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
        }
@@ -662,7 +670,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        OperationCards(snapshot, movements, ::open)
        if (movements.isNotEmpty() && holds.isNotEmpty()) GoldClasp()
        HoldCards(snapshot.copy(holds = holds), ::open)
-       MovementActions(::open)
       }
       accountHistoryTitle != null -> {
        snapshot.accounts.find { it.id == accountId }?.let { account ->

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,8 @@ import io.github.kannoncoding.wealthward.data.BACKUP_VERSION
 import io.github.kannoncoding.wealthward.data.BackupCandidate
 import io.github.kannoncoding.wealthward.data.F10Repository
 import io.github.kannoncoding.wealthward.data.FinancialSummary
+import io.github.kannoncoding.wealthward.data.SummaryType
+import java.math.BigDecimal
 import io.github.kannoncoding.wealthward.domain.BusinessTime
 import io.github.kannoncoding.wealthward.domain.DomainFailure
 import java.io.IOException
@@ -52,7 +55,6 @@ private class BackupSizeException : IOException()
 
 @Composable
 internal fun F10Configuration(open: (String) -> Unit) {
-    Text(localized("Respaldo y exportación"), style = MaterialTheme.typography.titleMedium)
     Action(localized("Crear respaldo")) { open("f10Backup") }
     Action(localized("Restaurar desde respaldo")) { open("f10Restore") }
     Action(localized("Exportar resumen")) { open("f10Summary") }
@@ -227,19 +229,44 @@ internal fun F10Screen(
                     }
                 }
                 Text(localized("Vista previa del resumen"), style = MaterialTheme.typography.titleLarge)
-                Text(localized("Resumen generado el {0}", selected.date))
+                Text(localized("Resumen generado el {0}", ledgerDate(selected.date)))
                 if (selected.rows.isEmpty()) Text(localized("Selecciona al menos una cuenta o deuda para guardar el resumen."))
                 selected.rows.forEach { row ->
-                    InfoCard("${row.alias} · ${row.currency}",
-                        localized(row.type.label) + (if (row.archived) localized(" · Archivada") else "") + "\n" +
-                            row.amounts.display(row.type) { localized(it) }, 1)
+                    Panel {
+                        Text(row.alias, style = MaterialTheme.typography.titleMedium)
+                        Text(localized(row.type.label) + " · ${row.currency}" +
+                            if (row.archived) localized(" · Archivada") else "",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    val label = when (row.type) {
+                        SummaryType.CASH -> "Saldo propio"
+                        SummaryType.TERM_DEBT -> "Deuda pendiente"
+                        SummaryType.CARD -> if (row.balanceMinor < 0) "Deuda pendiente" else "Saldo a favor"
+                    }
+                    val balance = BigDecimal.valueOf(row.balanceMinor, 2)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(localized(label), Modifier.weight(1f))
+                        Text(ledgerAmount(if (row.type == SummaryType.CARD) balance.abs() else balance, row.currency, accountBalance = true),
+                            color = LocalPalette.current.accent, style = MaterialTheme.typography.titleSmall)
+                    }
                 }
-                SummaryTotals(selected)
-                listOf("PDF" to pdfPicker, "CSV" to csvPicker).forEach { (format, picker) ->
-                    Action(localized("Guardar {0}", format), !busy && selected.rows.isNotEmpty()) {
-                        launchPicker {
-                            pendingExport = selected
-                            picker.launch("wealthward-resumen-${selected.date}.${format.lowercase()}")
+                if (selected.rows.isNotEmpty()) {
+                    var showDetail by remember { mutableStateOf(false) }
+                    Action(localized(if (showDetail) "Ocultar detalle contable" else "Ver detalle contable")) {
+                        showDetail = !showDetail
+                    }
+                    if (showDetail) SummaryTotals(selected)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf("PDF" to pdfPicker, "CSV" to csvPicker).forEach { (format, picker) ->
+                        Column(Modifier.weight(1f)) {
+                            Action(localized("Guardar {0}", format), !busy && selected.rows.isNotEmpty(), accent = format == "PDF") {
+                                launchPicker {
+                                    pendingExport = selected
+                                    picker.launch("wealthward-resumen-${selected.date}.${format.lowercase()}")
+                                }
+                            }
                         }
                     }
                 }

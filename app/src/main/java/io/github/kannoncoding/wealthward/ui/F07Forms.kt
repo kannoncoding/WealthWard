@@ -1,22 +1,30 @@
 package io.github.kannoncoding.wealthward.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import io.github.kannoncoding.wealthward.data.projectFundId
 import io.github.kannoncoding.wealthward.domain.*
 import java.math.BigDecimal
 import java.time.LocalDate
 
 internal fun f07Title(action: String) = when (action) {
- "f07debt" -> localized("Crear deuda a plazo")
+ "f07debt" -> localized("Crear deuda")
  "f07maturity" -> localized("Editar vencimiento")
  "f07editLoan" -> localized("Editar préstamo")
  "f07verify" -> localized("Verificar saldo del acreedor")
- "f07installment" -> localized("Registrar cuota de deuda")
+ "f07installment" -> localized("Pagar cuota")
  "f07extra" -> localized("Registrar abono extraordinario")
  "f07goal" -> localized("Nueva meta")
  "f07contribute" -> localized("Agregar ahorro")
@@ -37,25 +45,42 @@ internal fun f07Title(action: String) = when (action) {
 @Composable internal fun F07Form(
  action: String, subject: String, month: String, plan: F07Snapshot, ledger: F05Snapshot,
  draft: Drafts, busy: Boolean, onError: (String) -> Unit, submit: (F07Command) -> Unit, cancel: () -> Unit,
+ createSavingsAccount: ((Currency) -> Unit)? = null,
+ createDebtAccount: ((Currency) -> Unit)? = null,
 ) {
  val f = Fields(draft, busy)
  val cash = ledger.accounts.filter { !it.archived && it.kind == "CASH" }
+ if (action == "f07installment" && createDebtAccount != null) {
+  val debt = plan.debts.find { it.debt.id == subject.substringAfter("/") }?.debt
+  val installment = debt?.let { item ->
+   plan.installments.firstOrNull {
+    it.nominalMonth == subject.substringBefore("/") && it.templateId == "term-debt:${item.id}" && it.pendingMinor > 0
+   }
+  }
+  if (debt != null && installment != null && cash.none { it.currency == debt.currency }) {
+   MissingDebtAccount(debt, installment, busy, { createDebtAccount(debt.currency) }, cancel)
+   return
+  }
+ }
  var pendingPayment by remember(action, subject) { mutableStateOf<F07Command.RecordProjectPayment?>(null) }
+ val savingsGoal = plan.savings.find { it.goal.id == subject }?.goal
+ val missingSavingsFunding = action == "f07contribute" && savingsGoal != null &&
+  savingsFundingAccounts(savingsGoal, cash, ledger.funds).isEmpty()
  val command = when (action) {
   "f07debt", "f07maturity", "f07verify", "f07installment", "f07extra" -> DebtFields(action, subject, plan, cash, f)
   "f07editLoan" -> plan.debts.find { it.debt.id == subject && it.debt.kind == DebtKind.PERSONAL_LOAN }
    ?.let { EditLoanFields(it, ledger.accounts.filter { account -> account.kind == "CASH" }, f) }
-  "f07goal", "f07contribute", "f07withdraw", "f07reallocate", "f07transfer", "f07external" -> SavingFields(action, subject, month, plan, cash, ledger.funds, f)
+  "f07goal", "f07contribute", "f07withdraw", "f07reallocate", "f07transfer", "f07external" -> SavingFields(action, subject, month, plan, cash, ledger.funds, f, createSavingsAccount)
   "f07project", "f07item", "f07projectlink", "f07projectpay" -> ProjectFields(action, subject, plan, ledger, cash, f)
   "f07statement", "f07statementpay", "f07evidence" -> CreditFields(action, subject, plan, ledger, f)
   else -> null
  }
- if (command == null) Text(localized("El registro solicitado no está disponible."))
- else Action(localized(when (action) {
+ if (command == null && !missingSavingsFunding) Text(localized("El registro solicitado no está disponible."))
+ else if (command != null) Action(localized(when (action) {
   "f07goal" -> "Crear meta"
   "f07contribute" -> "Agregar ahorro"
   else -> "Guardar"
- }), enabled = !busy) {
+ }), enabled = !busy, accent = action == "f07debt") {
   runCatching(command).onSuccess {
    if (it is F07Command.RecordProjectPayment && (it.reserveBalanceMinor ?: 0L) > 0L) pendingPayment = it
    else submit(it)
@@ -71,7 +96,32 @@ internal fun f07Title(action: String) = when (action) {
     unassignedMinor = (payment.minor - balance).coerceAtLeast(0L))
   }
  }
- Action(localized("Volver"), enabled = !busy, onClick = cancel)
+ if (action != "f07debt") Action(localized(if (missingSavingsFunding || action == "f07goal") "Cancelar" else "Volver"), enabled = !busy, onClick = cancel)
+}
+
+@Composable
+private fun MissingDebtAccount(
+ debt: Debt, installment: PlannedOccurrence, busy: Boolean, create: () -> Unit, cancel: () -> Unit,
+) {
+ val date = LocalDate.parse(installment.dueDate)
+ Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+  Column(Modifier.weight(1f)) {
+   Text(debt.name, style = MaterialTheme.typography.titleSmall)
+   Text(ledgerDate(date), style = MaterialTheme.typography.bodySmall)
+   if (date.toString() == today()) Text(localized("Vence hoy"), style = MaterialTheme.typography.labelMedium)
+   else if (date.toString() < today()) Text(localized("Vencido"), style = MaterialTheme.typography.labelMedium)
+  }
+  Text(ledgerAmount(BigDecimal.valueOf(installment.pendingMinor, 2), debt.currency),
+   color = LocalPalette.current.accent, style = MaterialTheme.typography.titleSmall)
+ }
+ val currency = localized(if (debt.currency == Currency.CRC) "colones" else "dólares")
+ Panel {
+  Text(localized("Falta una cuenta en {0}", currency), style = MaterialTheme.typography.titleMedium)
+  Text(localized("Para pagar la cuota de {0}, agregá una cuenta en {1} con fondos disponibles.", debt.name, currency),
+   style = MaterialTheme.typography.bodyMedium)
+ }
+ Action(localized("Crear cuenta en {0}", currency), enabled = !busy, accent = true, onClick = create)
+ Action(localized("Cancelar"), enabled = !busy, onClick = cancel)
 }
 
 @Composable private fun EditLoanFields(status: DebtStatus, accounts: List<AccountDetail>, f: Fields): () -> F07Command {
@@ -185,41 +235,84 @@ internal fun f07Title(action: String) = when (action) {
  }
 }
 
+@Composable
+private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -> Unit) {
+ Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+  Column(Modifier.weight(1f)) { first() }
+  Column(Modifier.weight(1f)) { second() }
+ }
+}
+
 @Composable private fun DebtFields(
  action: String, subject: String, plan: F07Snapshot, cash: List<AccountDetail>, f: Fields,
 ): (() -> F07Command)? {
  if (action == "f07debt") {
-  f.text("name", localized("Nombre de la deuda"))
-  f.text("group", localized("Grupo visual"), "Deudas")
-  val currency = f.currency()
-  val kind = f.choice("kind", localized("Tipo financiero"), DebtKind.entries.map { it.name to debtKindName(it) })
+  var advanced by rememberSaveable(f.draft.scope) { mutableStateOf(false) }
+  val kinds = DebtKind.entries.map { it.name to debtKindName(it) }
+  val kind = f.choice("kind", localized("Tipo financiero"), kinds, visible = false)
   val mortgage = kind == DebtKind.MORTGAGE.name
   val endModes = listOf("COUNT" to localized("Cantidad de cuotas"), "DATE" to localized("Fecha de fin"))
-  val endMode = f.choice("endMode", localized("Cómo termina la deuda"),
-   if (mortgage) endModes + ("BALANCE" to localized("Estimar con saldo y cuota")) else endModes,
-   if (mortgage) "DATE" else "COUNT")
+  val endings = if (mortgage) endModes + ("BALANCE" to localized("Estimar con saldo y cuota")) else endModes
+  val endDefault = if (mortgage) "DATE" else "COUNT"
+  val endMode = f.choice("endMode", localized("Termina por"), endings, endDefault, visible = false)
   val canEstimateOpening = mortgage && endMode == "DATE"
-  f.text("opening", if (canEstimateOpening) localized("Saldo pendiente (opcional si deseas estimarlo)") else localized("Saldo total pendiente de la deuda"), numeric = true)
-  f.calendar("openingDate", localized("Fecha de apertura"), today())
-  f.calendar("due", localized("Primera cuota"), today())
-  val interval = f.choice("frequency", localized("Frecuencia de cobro"), listOf("1" to localized("Mensual"), "2" to localized("Cada dos meses"), "3" to localized("Trimestral"), "6" to localized("Semestral"), "12" to localized("Anual"))).toInt()
-  f.text("installment", localized("Monto por cuota"), numeric = true)
-  if (mortgage) f.text("installmentCharges", localized("Cargos incluidos en cada cuota (opcional)"), numeric = true)
-  if (endMode == "COUNT") f.text("months", localized("Cuotas restantes"), numeric = true)
-  if (endMode == "DATE") f.calendar("endDate", localized("Fecha de fin"))
+  val currencyChoices = Currency.entries.map { it.name to localized(if (it == Currency.CRC) "CRC · Colones" else "USD · Dólares") }
+  val currency = Currency.valueOf(f.choice("currency", localized("Moneda"), currencyChoices, visible = false))
+  val frequencies = listOf("1" to localized("Mensual"), "2" to localized("Cada dos meses"), "3" to localized("Trimestral"), "6" to localized("Semestral"), "12" to localized("Anual"))
+  val interval = f.choice("frequency", localized("Frecuencia"), frequencies, visible = false).toInt()
+  DebtFieldRow({ f.text("name", localized("Nombre")) },
+   { f.choice("currency", localized("Moneda"), currencyChoices) })
+  DebtFieldRow({
+   f.text("opening", localized(if (canEstimateOpening) "Saldo pendiente (opcional si deseas estimarlo)" else "Saldo pendiente"), numeric = true)
+  }, { f.text("installment", localized("Cuota"), numeric = true) })
+  DebtFieldRow({ f.choice("frequency", localized("Frecuencia"), frequencies) },
+   { f.calendar("due", localized("Primer vencimiento"), today()) })
+  DebtFieldRow({ f.choice("endMode", localized("Termina por"), endings, endDefault) }, {
+   if (endMode == "COUNT") f.text("months", localized("Cantidad"), numeric = true)
+   if (endMode == "DATE") f.calendar("endDate", localized("Fecha de fin"))
+  })
+  val basisDate = runCatching { LocalDate.parse(f.date("due")) }.getOrNull()
+  val previewCount = when (endMode) {
+   "COUNT" -> f.value("months").trim().toLongOrNull()
+   "DATE" -> runCatching {
+    val first = checkNotNull(basisDate)
+    val end = LocalDate.parse(f.date("endDate", ""))
+    require(end >= first)
+    installmentsThrough(first, end, interval)
+   }.getOrNull()
+   else -> null
+  }?.takeIf { it in 1L..debtInstallmentLimit(interval).toLong() }
+  val previewPayment = runCatching { f.amount("installment", localized("cuota")) }.getOrNull()
+  if (previewCount != null && previewPayment != null && basisDate != null) {
+   Panel {
+    val amount = ledgerAmount(BigDecimal.valueOf(previewPayment, 2), currency)
+    Text(if (previewCount == 1L) localized("1 cuota de {0}", amount) else localized("{0} cuotas de {1}", previewCount, amount),
+     style = MaterialTheme.typography.titleMedium)
+    Text(localized("{0} · Primera cuota {1}", frequencies.first { it.first == interval.toString() }.second, ledgerDate(basisDate)),
+     style = MaterialTheme.typography.bodySmall)
+   }
+  }
+  Action(localized(if (advanced) "Ocultar opciones" else "Más opciones"), enabled = !f.busy) { advanced = !advanced }
+  if (advanced) {
+   f.choice("kind", localized("Tipo financiero"), kinds)
+   f.text("group", localized("Grupo visual"), "Deudas")
+   f.calendar("openingDate", localized("Fecha de apertura"), today())
+   if (mortgage) f.text("installmentCharges", localized("Cargos incluidos en cada cuota (opcional)"), numeric = true)
+  }
   val amortization = if (interval != 1) DebtAmortization.MANUAL else DebtAmortization.valueOf(f.choice("amortization", localized("Modo de amortización"),
-   listOf(DebtAmortization.MANUAL.name to localized("Seguimiento manual"), DebtAmortization.FIXED_MONTHLY.name to localized("Tasa fija mensual"))))
-  f.text("rate", if (amortization == DebtAmortization.MANUAL) localized("Interés anual aproximado % (opcional)") else localized("Tasa anual confirmada en %"), numeric = true)
-  if (endMode != "BALANCE") f.text("final", localized("Última cuota si es distinta (opcional)"), numeric = true)
-  val policy = f.choice("policy", localized("Condiciones para abonos extras"), ExtraPaymentPolicy.entries.map { it.name to extraPolicyName(it) }, ExtraPaymentPolicy.MANUAL.name)
+   listOf(DebtAmortization.MANUAL.name to localized("Seguimiento manual"), DebtAmortization.FIXED_MONTHLY.name to localized("Tasa fija mensual")), visible = advanced))
+  if (advanced) {
+   f.text("rate", if (amortization == DebtAmortization.MANUAL) localized("Interés anual aproximado % (opcional)") else localized("Tasa anual confirmada en %"), numeric = true)
+   if (endMode != "BALANCE") f.text("final", localized("Última cuota si es distinta (opcional)"), numeric = true)
+  }
+  val policy = f.choice("policy", localized("Condiciones para abonos extras"), ExtraPaymentPolicy.entries.map { it.name to extraPolicyName(it) }, ExtraPaymentPolicy.MANUAL.name, visible = advanced)
   val account = f.choice("account", localized("Cuenta de pago sugerida"),
-   listOf("" to localized("Elegir al pagar")) + cash.filter { it.currency == currency }.map { it.id to it.name })
-  debtEstimateExplanation(endMode, amortization)?.let { Text(it) }
+   listOf("" to localized("Elegir al pagar")) + cash.filter { it.currency == currency }.map { it.id to it.name }, visible = advanced)
+  if (advanced) debtEstimateExplanation(endMode, amortization)?.let { Text(it) }
   if (canEstimateOpening) {
    Text(localized("Si dejas el saldo pendiente vacío, se guardará un saldo de apertura estimado según las cuotas, la amortización y los cargos indicados."))
    Text(debtOpeningAssumption(amortization))
   }
-  Text(localized("Conserva el grupo visual que usas. La apertura registra principal pendiente y las cuotas aparecen en el calendario."))
   return {
    val id = f.draft.request()
    val enteredOpening = if (canEstimateOpening && f.value("opening").isBlank()) null else f.amount("opening", localized("principal"))
@@ -264,7 +357,7 @@ internal fun f07Title(action: String) = when (action) {
     throw IllegalArgumentException(localized("El saldo estimado excede el importe admitido. Revisa la cuota y la fecha de fin."))
    }
    require(opening > 0) { localized("El saldo estimado debe ser positivo. Revisa la cuota, la tasa y los cargos.") }
-   F07Command.CreateDebt(id, Debt(id, f.required("name", localized("nombre")), f.required("group", localized("grupo visual")), currency, DebtKind.valueOf(kind),
+   F07Command.CreateDebt(id, Debt(id, f.required("name", localized("nombre")), f.required("group", localized("grupo visual"), "Deudas"), currency, DebtKind.valueOf(kind),
     opening, f.date("openingDate"), due.toString(), payment,
     count, rate?.toPlainString(),
     finalPayment, ExtraPaymentPolicy.valueOf(policy), account.ifBlank { null },
@@ -340,8 +433,13 @@ internal fun f07Title(action: String) = when (action) {
  }
 }
 
+private fun savingsFundingAccounts(goal: SavingGoal, cash: List<AccountDetail>, funds: List<ReserveFund>): List<AccountDetail> {
+ val linked = funds.find { it.id == "saving-goal:${goal.id}" }?.preferredAccountId
+ return cash.filter { it.currency == goal.currency && (!it.hiddenFromSummary || it.id == linked) }
+}
+
 @Composable private fun SavingFields(
- action: String, subject: String, month: String, plan: F07Snapshot, cash: List<AccountDetail>, funds: List<ReserveFund>, f: Fields,
+ action: String, subject: String, month: String, plan: F07Snapshot, cash: List<AccountDetail>, funds: List<ReserveFund>, f: Fields, createSavingsAccount: ((Currency) -> Unit)?,
 ): (() -> F07Command)? {
  val status = plan.savings.find { it.goal.id == subject }
  val goal = status?.goal
@@ -350,14 +448,14 @@ internal fun f07Title(action: String) = when (action) {
   f.text("group", localized("Grupo visual"), "Ahorro")
   val currency = f.currency()
   f.text("target", localized("Monto objetivo"), numeric = true)
-  f.calendar("targetDate", localized("Fecha objetivo"), today())
+  f.calendar("targetDate", localized("Fecha objetivo"), optional = true, emptyLabel = localized("Sin fecha objetivo"))
   f.text("priority", localized("Prioridad (1 es la mayor)"), "1", numeric = true)
-  f.text("monthly", localized("Aporte mensual previsto"), "0", numeric = true)
+  f.input(f.value("monthly"), localized("Aporte mensual"), numeric = true, placeholder = localized("Sin definir")) { f.draft.set("monthly", it) }
   return {
    val id = f.draft.request()
    F07Command.SaveGoal(id, SavingGoal(id, f.required("name", localized("nombre")), f.required("group", localized("grupo visual")),
-    currency, f.amount("target", localized("objetivo")), f.date("targetDate"), f.positiveInt("priority", localized("prioridad")),
-    f.amount("monthly", localized("aporte mensual"), "0", allowZero = true)))
+    currency, f.amount("target", localized("objetivo")), f.optionalDate("targetDate"), f.positiveInt("priority", localized("prioridad")),
+    f.value("monthly").takeIf { it.isNotBlank() }?.let { f.amount("monthly", localized("aporte mensual"), allowZero = true) }))
   }
  }
  if (status == null || goal == null) return null
@@ -368,16 +466,28 @@ internal fun f07Title(action: String) = when (action) {
   "f07transfer" -> SavingAction.TRANSFER
   else -> SavingAction.EXTERNAL
  }
- val linked = funds.find { it.id == "saving-goal:${goal.id}" }?.preferredAccountId
  val accounts = cash.filter { it.currency == goal.currency }
- val eligibleFunding = accounts.filter { !it.hiddenFromSummary || it.id == linked }
+ val eligibleFunding = savingsFundingAccounts(goal, cash, funds)
+ if (type == SavingAction.CONTRIBUTE && eligibleFunding.isEmpty()) {
+  val inColones = goal.currency == Currency.CRC
+  Panel {
+   Text(localized(if (inColones) "Para aportar a {0}, agregá una cuenta en colones." else "Para aportar a {0}, agregá una cuenta en dólares.", goal.name))
+   Text(localized("El aporte necesita una cuenta en {0}.", goal.currency))
+  }
+  if (createSavingsAccount != null) Action(localized(if (inColones) "Crear cuenta en colones" else "Crear cuenta en dólares"), enabled = !f.busy, accent = true) {
+   createSavingsAccount(goal.currency)
+  }
+  return null
+ }
  val origin = when (type) {
   SavingAction.CONTRIBUTE, SavingAction.EXTERNAL -> eligibleFunding
   else -> accounts.filter { account -> status.accounts.any { it.accountId == account.id && it.minor > 0 } }
  }
  Text("${goal.name} · ${goal.group} · ${goal.currency}")
  when (type) {
-  SavingAction.CONTRIBUTE -> Text(localized("Aparta dinero disponible. Aporte adicional estimado para {0}: {1}.", month, money(status.attainableThisMonthMinor, goal.currency)))
+  SavingAction.CONTRIBUTE -> Text(goal.monthlyMinor?.let {
+   localized("Aparta dinero disponible. Aporte adicional estimado para {0}: {1}.", month, money(status.attainableThisMonthMinor, goal.currency))
+  } ?: localized("Aporte mensual sin definir"))
   SavingAction.WITHDRAW -> Text(localized("Libera dinero de la meta al saldo disponible de la misma cuenta."))
   SavingAction.REALLOCATE -> Text(localized("Mueve la reserva a otra meta en la misma cuenta."))
   SavingAction.TRANSFER -> Text(localized("Confirma un traslado de dinero y su reserva entre cuentas propias."))

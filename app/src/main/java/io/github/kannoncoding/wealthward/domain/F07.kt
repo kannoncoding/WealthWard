@@ -75,9 +75,9 @@ data class SavingGoal(
     val group: String,
     val currency: Currency,
     val targetMinor: Long,
-    val targetDate: String,
+    val targetDate: String?,
     val priority: Int,
-    val monthlyMinor: Long,
+    val monthlyMinor: Long?,
 )
 data class SavingEvent(
     val id: String,

@@ -34,6 +34,23 @@ class F07PersistenceTest {
         } catch (_: DomainFailure) { }
     }
 
+    @Test fun unspecifiedGoalPlanAndExplicitZeroRemainDistinctAfterRestore() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            val goal = SavingGoal("trip", "Viaje", "Ahorro", Currency.CRC, 6_000_000, null, 1, null)
+            finance.commitments.execute(F07Command.SaveGoal("save-trip", goal))
+            finance.restoreFixture(finance.exportFixture())
+            assertEquals(goal, finance.commitments.snapshot("2027-02").savings.single().goal)
+            finance.workspace.execute(F05Command.EditFund(
+                "plan-trip", savingPurpose(goal.id),
+                ReserveFundDetails(goal.name, null, goal.group, goal.targetMinor, "2028-03-01", 1, 0),
+            ))
+            finance.restoreFixture(finance.exportFixture())
+            val edited = finance.commitments.snapshot("2027-02").savings.single().goal
+            assertEquals("2028-03-01", edited.targetDate)
+            assertEquals(0L, edited.monthlyMinor)
+        }
+    }
     @Test fun administrativeDebtRemovalKeepsBankPostingsAndAuditAcrossRestore() = runBlocking {
         inDatabase { db ->
             val finance = FinanceRepository(db)
@@ -395,7 +412,7 @@ class F07PersistenceTest {
             event("move", SavingAction.TRANSFER, "a", 1_000_000, "2027-02-02", "b")
             val allocated = store.snapshot("2027-02").savings.single()
             val liquid = finance.workspace.snapshot().accounts.sumOf { it.unassignedMinor }
-            val pending = CommitmentMath.pendingSaving(goal.monthlyMinor, allocated.contributedThisMonthMinor)
+            val pending = CommitmentMath.pendingSaving(checkNotNull(goal.monthlyMinor), allocated.contributedThisMonthMinor)
             val beforeSavings = liquid + 45_000_000L - 40_000_000L - 12_000_000L - 3_000_000L
             assertEquals(37_000_000L, liquid)
             assertEquals(5_000_000L, pending)

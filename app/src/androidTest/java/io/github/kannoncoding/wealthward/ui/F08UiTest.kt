@@ -108,7 +108,7 @@ class F08UiTest {
   ui.onNodeWithText("* sobrante después de pagos").assertIsDisplayed()
   ui.onAllNodesWithText("₡600")[0].assertIsDisplayed()
   ui.onNodeWithText("Saldo en cuentas").assertIsDisplayed()
-  ui.onNodeWithText("₡800").assertIsDisplayed()
+  ui.onNodeWithText("₡\u00a0800").assertIsDisplayed()
   ui.onNodeWithText("Próximamente").performScrollTo().performClick()
   ui.onNodeWithText("Factura de prueba").performScrollTo().performClick()
   ui.runOnIdle { assertEquals(listOf("upcoming" to "", "f06pay" to occurrence.id), destinations) }

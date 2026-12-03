@@ -57,7 +57,7 @@ class F07Repository(private val db: WealthDatabase) {
             val accounts = financial.accounts.flatMap { it.reserves }.filter { it.purposeId == savingPurpose(goal.id) && it.minor > 0 }
             val funded = f07Sum(accounts.map { it.minor })
             val pending = if (state.fundIsArchived(savingPurpose(goal.id))) 0 else
-                minOf(CommitmentMath.pendingSaving(goal.monthlyMinor, monthly), (goal.targetMinor - funded).coerceAtLeast(0))
+                minOf(CommitmentMath.pendingSaving(goal.monthlyMinor ?: 0L, monthly), (goal.targetMinor - funded).coerceAtLeast(0))
             val linked = financial.funds.find { it.id == savingPurpose(goal.id) }?.preferredAccountId
             val restricted = hiddenCash[linked]
             val available = restricted ?: margin.getValue(goal.currency)

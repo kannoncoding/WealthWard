@@ -59,12 +59,13 @@ internal fun CalendarDateField(
     optional: Boolean = false,
     required: Boolean = false,
     error: String? = null,
+    emptyLabel: String = localized("Elegir fecha"),
     onChange: (String) -> Unit,
 ) {
     var open by rememberSaveable(label) { mutableStateOf(false) }
     val locale = AppLanguage.current.locale
     val selected = remember(value) { runCatching { LocalDate.parse(value) }.getOrNull() }
-    val display = selected?.let(::ledgerDate) ?: value.ifBlank { localized("Elegir fecha") }
+    val display = selected?.let(::ledgerDate) ?: value.ifBlank { emptyLabel }
     val displayLabel = if (required) "$label *" else label
     OutlinedButton(
         onClick = { open = true },

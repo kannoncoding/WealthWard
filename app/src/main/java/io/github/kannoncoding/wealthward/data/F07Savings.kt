@@ -98,7 +98,7 @@ internal fun commitmentSavings(state: JSONObject, month: String): Map<Triple<Str
     val data = state.commitments()
     return data.f07Rows("goals").map { state.editedGoal(it.savingGoal()) }.groupBy { Triple(it.group, PlanNature.SAVING, it.currency) }
         .mapValues { (_, goals) ->
-            f07Sum(goals.filterNot { state.fundIsArchived(savingPurpose(it.id)) }.map { it.monthlyMinor }) to
+            f07Sum(goals.filterNot { state.fundIsArchived(savingPurpose(it.id)) }.map { it.monthlyMinor ?: 0L }) to
                 f07Sum(goals.map { netSavingContributions(data, it.id, month) })
         }
 }

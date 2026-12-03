@@ -96,7 +96,7 @@ internal fun JSONObject.creditorBalance() = CreditorBalance(
 )
 internal fun JSONObject.savingGoal() = SavingGoal(
     getString("id"), getString("name"), getString("group"), currency(), f07Long("targetMinor"),
-    getString("targetDate"), int("priority"), f07Long("monthlyMinor"),
+    f07Text("targetDate"), int("priority"), f07OptionalLong("monthlyMinor"),
 )
 internal fun JSONObject.savingEvent() = SavingEvent(
     getString("id"), SavingAction.valueOf(getString("action")), getString("goalId"), getString("accountId"),

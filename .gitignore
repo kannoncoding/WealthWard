@@ -154,3 +154,4 @@
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountOrder.kt
 !/app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png
 !/app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png
+!/app/src/main/res/drawable-xxhdpi/ic_ww_movement_*.png
