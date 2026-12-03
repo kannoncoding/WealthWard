@@ -50,7 +50,6 @@ internal fun recordAction(title: String, subject: String, enabled: Boolean = tru
 @Composable
 internal fun MovementActions(open: (String, String) -> Unit) {
     CompactActionGrid(listOf(
-        CompactAction(localized("Registrar gasto"), localized("Gasto")) { open("expense", "") },
         CompactAction(localized("Registrar ingreso"), localized("Registrar\ningreso")) { open("income", "") },
         CompactAction(localized("Compra con tarjeta de crédito"), localized("Compra\na crédito")) { open("credit", "") },
         CompactAction(localized("Pagar tarjeta de crédito"), localized("Pagar\ntarjeta")) { open(CARD_PAYMENT_OPTIONS, "") },

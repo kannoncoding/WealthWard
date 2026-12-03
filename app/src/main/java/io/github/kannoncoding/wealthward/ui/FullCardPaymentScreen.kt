@@ -144,10 +144,11 @@ internal fun FullCardPaymentScreen(
                     Spacer(Modifier.height(12.dp))
                     val sources = ledger.accounts.filter { !it.archived && it.kind == "CASH" && it.currency == currency }
                     if (sources.isEmpty()) PaymentText(localized("No hay una cuenta de origen en esta moneda."), 13, cardMuted)
-                    sources.forEach { account ->
-                        PaymentButton("${account.name} · ${money(account.balanceMinor, account.currency)}",
+                    sources.forEachIndexed { index, account ->
+                        val label = "${account.name} · ${money(account.balanceMinor, account.currency)}"
+                        PaymentButton(if (index == 0) localized("{0} · Sugerida", label) else label,
                             { chooseSource(account.id, due) }, Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                            enabled = due > 0L && !busy)
+                            primary = index == 0, enabled = due > 0L && !busy)
                     }
                     Spacer(Modifier.height(10.dp))
                     PaymentText(localized("Elegí una cuenta en {0} para pagar este saldo.", currency.name), 12, cardMuted)

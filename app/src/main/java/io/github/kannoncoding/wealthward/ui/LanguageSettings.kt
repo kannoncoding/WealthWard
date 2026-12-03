@@ -20,6 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.kannoncoding.wealthward.domain.Currency
+import java.math.BigDecimal
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal enum class AppLanguage(val tag: String, val label: String, val locale: Locale) {
@@ -79,6 +86,33 @@ internal enum class AppLanguage(val tag: String, val label: String, val locale: 
 
 internal fun localized(spanish: String, vararg args: Any?): String =
     AppLanguage.current.format(spanish, *args)
+
+internal fun ledgerAmount(value: BigDecimal, currency: Currency): String {
+    val language = AppLanguage.current
+    val symbols = DecimalFormatSymbols.getInstance(language.locale).apply {
+        if (language == AppLanguage.SPANISH) groupingSeparator = ' '
+    }
+    val amount = DecimalFormat("#,##0", symbols).apply {
+        maximumFractionDigits = 2
+        minimumFractionDigits = if (value.stripTrailingZeros().scale() > 0) 2 else 0
+    }.format(value.abs())
+    val sign = if (value.signum() < 0) "−" else ""
+    val symbol = if (currency == Currency.CRC) "₡" else "US$"
+    return sign + symbol + amount
+}
+
+internal fun ledgerDate(value: LocalDate): String {
+    val language = AppLanguage.current
+    val pattern = if (language == AppLanguage.ENGLISH) "MMM d, uuuu" else "d MMM uuuu"
+    return value.format(DateTimeFormatter.ofPattern(pattern, language.locale)).replace(".", "")
+}
+
+internal fun ledgerDate(value: String): String =
+    runCatching { LocalDate.parse(value) }.getOrNull()?.let(::ledgerDate) ?: value
+
+internal fun ledgerMonth(value: YearMonth): String =
+    value.format(DateTimeFormatter.ofPattern("MMMM uuuu", AppLanguage.current.locale))
+        .replaceFirstChar { it.titlecase(AppLanguage.current.locale) }
 
 internal fun io.github.kannoncoding.wealthward.domain.PlannedOccurrence.displayName(): String =
     if (templateId == "salary") localized("Salario") else name

@@ -39,8 +39,16 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
+
+@Composable
+internal fun InlineFieldError(message: String) {
+    Text(
+        message,
+        modifier = Modifier.padding(horizontal = 12.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,13 +57,15 @@ internal fun CalendarDateField(
     value: String,
     enabled: Boolean = true,
     optional: Boolean = false,
+    required: Boolean = false,
+    error: String? = null,
     onChange: (String) -> Unit,
 ) {
     var open by rememberSaveable(label) { mutableStateOf(false) }
     val locale = AppLanguage.current.locale
     val selected = remember(value) { runCatching { LocalDate.parse(value) }.getOrNull() }
-    val formatter = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale) }
-    val display = selected?.format(formatter) ?: value.ifBlank { localized("Elegir fecha") }
+    val display = selected?.let(::ledgerDate) ?: value.ifBlank { localized("Elegir fecha") }
+    val displayLabel = if (required) "$label *" else label
     OutlinedButton(
         onClick = { open = true },
         enabled = enabled,
@@ -65,7 +75,7 @@ internal fun CalendarDateField(
             .semantics { contentDescription = label },
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(displayLabel, style = MaterialTheme.typography.labelMedium)
             Text(display, style = MaterialTheme.typography.bodyLarge)
         }
         val ink = LocalContentColor.current
@@ -82,6 +92,7 @@ internal fun CalendarDateField(
             }
         }
     }
+    error?.let { InlineFieldError(it) }
     if (!open) return
 
     val context = LocalContext.current

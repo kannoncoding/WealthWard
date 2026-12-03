@@ -1,6 +1,8 @@
 package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -26,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import io.github.kannoncoding.wealthward.domain.*
 import java.math.BigDecimal
@@ -84,8 +85,11 @@ internal fun MonthlySummary(
     // Statements and purchases supply due dates, but the ledger balance is the
     // current debt, including opening balances and amounts without a statement.
     val hiddenCardIds = ledger.accounts.filter { it.hiddenFromSummary && it.kind == "LIABILITY" }.map { it.id }.toSet()
+    val statementDueByAccount = commitments.statements.filter { it.pendingMinor > 0L }
+        .groupBy { it.statement.accountId }
+        .mapValues { (_, statements) -> statements.minOf { LocalDate.parse(it.statement.dueDate) } }
     val cardPayments = accounts.values.filter { it.kind == "LIABILITY" && it.balanceMinor < 0 }.map {
-        Due("card:${it.id}", it.name, null, Money(Math.negateExact(it.balanceMinor), it.currency), it.id)
+        Due("card:${it.id}", it.name, statementDueByAccount[it.id], Money(Math.negateExact(it.balanceMinor), it.currency), it.id)
     }
     val visiblePending = pending.filter { it.account !in hiddenCardIds }
     val thisMonth = visiblePending.filter { it.date!! <= end } +
@@ -98,7 +102,7 @@ internal fun MonthlySummary(
             thisMonth.sortedWith(compareBy<Due> { it.date == null }.thenBy { it.date }.thenBy { it.name })
                 .forEachIndexed { index, due ->
                     if (index > 0) GoldClasp()
-                    UpcomingPaymentRow(due, month, onClick = due.paymentRoute()?.let { (route, argument) -> { open(route, argument) } })
+                    UpcomingPaymentRow(due, month, today, onClick = due.paymentRoute()?.let { (route, argument) -> { open(route, argument) } })
                 }
         }
         return
@@ -137,21 +141,22 @@ internal fun MonthlySummary(
         it.occurrence?.let { item -> item.group.isPersonalGroup() || item.templateId in personalTemplates } == true
     }.sortedWith(compareBy<Due> { it.date == null }.thenBy { it.date }.thenBy { it.name }).take(3)
     if (!firstAccount) {
-        BalanceCard(localized("Sobrante después de pagos"), currentRemaining, available = true, ready = projection != null)
+        BalanceCard(localized("Saldo total"), currentRemaining, available = true, ready = projection != null)
         Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(localized("Saldo en cuentas"), style = MaterialTheme.typography.titleLarge, fontSize = 18.sp)
-            accountBalances.filterKeys { currency -> cash.any { it.currency == currency } }.forEach { (currency, amount) ->
+            accountBalances.forEach { (currency, amount) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(localized("Total {0}", currency), style = MaterialTheme.typography.bodyMedium)
-                    Text(summaryAmount(amount, currency), style = MaterialTheme.typography.titleSmall,
+                    Text(ledgerAmount(amount, currency), style = MaterialTheme.typography.titleSmall,
                         color = palette.balanceColor(amount.signum()))
                 }
             }
+            if (accounts.isNotEmpty()) GoldClasp()
             accounts.values.forEachIndexed { index, account ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(account.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Text(summaryAmount(BigDecimal.valueOf(account.balanceMinor, 2), account.currency),
+                    Text(ledgerAmount(BigDecimal.valueOf(account.balanceMinor, 2), account.currency),
                         color = palette.balanceColor(account.balanceMinor.compareTo(0L)),
                         style = MaterialTheme.typography.titleSmall)
                 }
@@ -169,7 +174,7 @@ internal fun MonthlySummary(
         if (preview.isEmpty() && thisMonth.isEmpty()) Text(localized("Sin pagos pendientes"))
         preview.forEachIndexed { index, due ->
             if (index > 0) GoldClasp()
-            UpcomingPaymentRow(due, month, onClick = due.paymentRoute()?.let { (route, argument) -> { open(route, argument) } })
+            UpcomingPaymentRow(due, month, today, onClick = due.paymentRoute()?.let { (route, argument) -> { open(route, argument) } })
         }
         GoldClasp()
         BalanceCard(localized("Restante por pagar"), remainingToPay, ready = projection != null) {
@@ -181,7 +186,7 @@ internal fun MonthlySummary(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(label, modifier = Modifier.weight(1f), color = palette.cardInk,
                                 style = MaterialTheme.typography.bodySmall)
-                            Text(summaryAmount(payments.amount(currency), currency), color = palette.cardInk,
+                            Text(ledgerAmount(payments.amount(currency), currency), color = palette.cardInk,
                                 style = MaterialTheme.typography.titleSmall)
                         }
                     }
@@ -191,11 +196,8 @@ internal fun MonthlySummary(
     }
     val target = plan.plans.filter { it.month == month }.maxByOrNull { it.version }
         ?.takeIf { it.targetMinor > 0 }
-    val overdueStatement = commitments.statements.any {
-        it.pendingMinor > 0L && it.statement.accountId !in hiddenCardIds &&
-            LocalDate.parse(it.statement.dueDate) < today
-    }
-    val hasOverdue = overdueStatement || (thisMonth + other).any { it.account !in hiddenCardIds && it.date?.isBefore(today) == true }
+    val overdueCount = thisMonth.count { it.date?.isBefore(today) == true }
+    val hasOverdue = overdueCount > 0
     val hasPaidThisMonth = plan.occurrences.any {
         it.nature != PlanNature.INCOME && it.suggestedAccountId !in hiddenCardIds &&
             it.nominalMonth == month && it.paidMinor > 0L
@@ -206,7 +208,12 @@ internal fun MonthlySummary(
         ?.let { lines.none { it.component == ProjectionComponent.SAVING && (it.amount?.minor ?: 0L) > 0L } }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp * LocalUiSize.current.spacingScale),
         horizontalArrangement = Arrangement.SpaceEvenly) {
-        FinancialIndicator(localized("Pagos al Día"), if (projection == null || !hasObligations) null else !hasOverdue, Modifier.weight(1f))
+        FinancialIndicator(localized("Pagos al Día"), if (projection == null || !hasObligations) null else !hasOverdue, Modifier.weight(1f),
+            statusOverride = when (overdueCount) {
+                0 -> null
+                1 -> localized("1 pago vencido")
+                else -> localized("{0} pagos vencidos", overdueCount)
+            })
         FinancialIndicator(localized("Meta Sobrante"),
             if (projection == null || target == null) null else
                 currentRemaining[target.targetCurrency]?.let { it >= BigDecimal.valueOf(target.targetMinor, 2) },
@@ -216,14 +223,14 @@ internal fun MonthlySummary(
 }
 
 @Composable
-private fun FinancialIndicator(label: String, state: Boolean?, modifier: Modifier = Modifier) {
+private fun FinancialIndicator(label: String, state: Boolean?, modifier: Modifier = Modifier, statusOverride: String? = null) {
     val palette = LocalPalette.current
     val color = when (state) {
         true -> if (palette.ink.luminance() > .5f) Color(0xFF8BE0A5) else Color(0xFF246940)
         false -> palette.balanceColor(-1)
         null -> palette.ink
     }
-    val status = localized(when (state) {
+    val status = statusOverride ?: localized(when (state) {
         true -> "Objetivo cumplido"
         false -> "Objetivo pendiente"
         null -> "Sin datos suficientes"
@@ -234,6 +241,8 @@ private fun FinancialIndicator(label: String, state: Boolean?, modifier: Modifie
             Text(when (state) { true -> "✓"; false -> "×"; null -> "–" }, color = color, fontSize = 22.sp)
         }
         Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+        if (statusOverride != null) Text(statusOverride, color = color, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -263,7 +272,10 @@ internal fun GoldClasp(double: Boolean = false) {
 private fun BalanceCard(title: String, amounts: Map<Currency, BigDecimal>, available: Boolean = false, ready: Boolean, detail: @Composable ColumnScope.() -> Unit = {}) {
     val p = LocalPalette.current
     Panel(color = p.card) {
-        Text(title, color = p.cardInk, style = MaterialTheme.typography.bodyMedium)
+        Text(title, color = p.cardInk, style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (available) FontWeight.Bold else FontWeight.Normal)
+        if (available) Text(localized("* sobrante después de pagos"), color = p.cardInk,
+            fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodySmall)
         if (!ready) Text("—", color = p.cardInk, style = MaterialTheme.typography.headlineSmall)
         else amounts.entries.sortedBy { it.key.name }.forEachIndexed { index, (currency, amount) ->
             val color = when {
@@ -272,7 +284,7 @@ private fun BalanceCard(title: String, amounts: Map<Currency, BigDecimal>, avail
                 else -> p.cardPositive
             }
             val size = if (available && index == 0) 30 else 24
-            Text(summaryAmount(amount, currency), color = color, style = MaterialTheme.typography.headlineSmall,
+            Text(ledgerAmount(amount, currency), color = color, style = MaterialTheme.typography.headlineSmall,
                 fontSize = size.sp, lineHeight = (size + 3).sp)
         }
         detail()
@@ -291,19 +303,8 @@ private fun SummaryAction(label: String, onClick: () -> Unit) {
     }
 }
 
-private fun summaryAmount(value: BigDecimal, currency: Currency): String =
-    (if (currency == Currency.CRC) "₡" else "US$") + NumberFormat.getNumberInstance(AppLanguage.current.locale).apply {
-        minimumFractionDigits = if (value.stripTrailingZeros().scale() > 0) 2 else 0
-        maximumFractionDigits = 2
-    }.format(value)
-
-private val summaryDate get() = DateTimeFormatter.ofPattern(
-    if (AppLanguage.current == AppLanguage.ENGLISH) "MMM d, uuuu" else "d MMM uuuu",
-    AppLanguage.current.locale,
-)
-
 @Composable
-private fun UpcomingPaymentRow(due: Due, month: String, onClick: (() -> Unit)? = null) {
+private fun UpcomingPaymentRow(due: Due, month: String, today: LocalDate, onClick: (() -> Unit)? = null) {
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Row(Modifier.fillMaxWidth().heightIn(min = if (onClick == null) 40.dp else 48.dp)
         .then(click).padding(horizontal = 3.dp, vertical = 4.dp),
@@ -323,9 +324,20 @@ private fun UpcomingPaymentRow(due: Due, month: String, onClick: (() -> Unit)? =
                     PaymentMonthTag(originMonth.format(monthFormat).replaceFirstChar { it.titlecase() })
                 }
             }
-            Text(due.date?.format(summaryDate)?.replace(".", "") ?: localized("Sin fecha de pago"), style = MaterialTheme.typography.bodySmall)
+            Text(due.date?.let(::ledgerDate) ?: localized("Sin fecha de pago"), style = MaterialTheme.typography.bodySmall)
+            due.date?.let { date ->
+                val days = ChronoUnit.DAYS.between(date, today)
+                val status = when {
+                    days > 1 -> localized("Venció hace {0} días", days)
+                    days == 1L -> localized("Venció ayer")
+                    days == 0L -> localized("Vence hoy")
+                    else -> null
+                }
+                if (status != null) Text(status, style = MaterialTheme.typography.labelSmall,
+                    color = if (days > 0) LocalPalette.current.red.text else LocalPalette.current.ink)
+            }
         }
-        Text(summaryAmount(BigDecimal.valueOf(due.amount.minor, 2), due.amount.currency), fontWeight = FontWeight.SemiBold)
+        Text(ledgerAmount(BigDecimal.valueOf(due.amount.minor, 2), due.amount.currency), fontWeight = FontWeight.SemiBold)
     }
 }
 

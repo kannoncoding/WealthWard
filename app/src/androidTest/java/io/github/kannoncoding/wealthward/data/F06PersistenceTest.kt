@@ -17,6 +17,28 @@ class F06PersistenceTest {
  private suspend fun F05Repository.cash(amount:Long=50000000,id:String="cash",currency:Currency=Currency.CRC,kind:String="CASH") { execute(F05Command.CreateAccount("create:$id",id,id,"Account $id",currency,kind,amount,"2026-01-01")) }
  private fun bill(id:String="bill",minor:Long=2500000,month:String="2027-01",frequency:Recurrence=Recurrence.MONTHLY)=RecurringTemplate(id,1,"Service $id","Essentials",PlanNature.FIXED,minor,Currency.CRC,month,frequency,31,suggestedAccountId="cash")
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Expected invalid command") } catch (_:DomainFailure) {} }
+
+ @Test fun explicitlyBackdatedBillDoesNotGenerateOtherObligationsForAnUnopenedMonth(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   val previousMonth = java.time.YearMonth.now(BusinessTime.zone).minusMonths(1)
+   val month = previousMonth.toString()
+   repo.planning.execute(F06Command.SaveSalary("salary", SalaryVersion("salary-rule", month, 80_000, Currency.CRC, "cash")))
+   repo.planning.execute(F06Command.SaveTemplate("other-bill", bill(id = "other", month = month)))
+   val backdated = F06Command.SaveTemplate("backdated-bill", bill(month = month).copy(day = 1), includePastFirstOccurrence = true)
+   repo.planning.execute(backdated)
+   repo.planning.execute(backdated)
+
+   val occurrence = repo.planning.snapshot(month).occurrences.single()
+   assertEquals("bill", occurrence.templateId)
+   assertEquals(previousMonth.atDay(1).toString(), occurrence.dueDate)
+   assertTrue(occurrence.overdue)
+   assertTrue(repo.workspace.snapshot().operations.isEmpty())
+  } finally { db.close() }
+ }
+
  @Test fun editingCurrentDueDayAfterPartialPaymentKeepsThePaymentAndChangesTheRemainderDate(): Unit = runBlocking {
   val db = database()
   try {

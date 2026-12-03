@@ -10,6 +10,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = set("""
+app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountOrder.kt
+app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png
+app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png
 app/src/main/java/io/github/kannoncoding/wealthward/ui/Calculator.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/CreditPurchaseRecurringLink.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/CalculatorUiTest.kt
@@ -118,6 +121,8 @@ settings.gradle.kts
 testing/check_public_files.py
 """.split())
 BINARY_SHA256 = {
+    "app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png": "85bb535e05b8642844cb0ef0172cb47d1fd7b20c80df97ebab45e105af2b4d77",
+    "app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png": "13cdb6d330f91e11e932f8ae66317ce0b0b418ae7122edaa8f51f5af00587c27",
     "app/src/main/res/drawable-nodpi/wealthward_launcher_art.png":
         "a8f9d1ea2608c85b7fc82c3b944bdf4ba39dd6be2fe608d89751bcbb9dede027",
     "app/src/main/res/drawable-nodpi/cat_launch_art.png":

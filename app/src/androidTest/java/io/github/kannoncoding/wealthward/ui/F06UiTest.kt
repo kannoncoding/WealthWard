@@ -197,11 +197,11 @@ class F06UiTest {
  @Test fun t16FebruaryClampsAndRepeatedOpenRetainsHistoryAfterRevision() {
   open("f06template","FIXED")
   ui.onNodeWithContentDescription("Vigente desde · AAAA-MM").assertDoesNotExist()
-  text("Nombre","Cuota de prueba"); text("Monto","1000"); text("Día de cobro","31"); click("Guardar gasto"); saved()
+  text("Nombre *","Cuota de prueba"); text("Monto *","1000"); ui.onNodeWithContentDescription("Día de cobro").performScrollTo().performClick(); ui.onNodeWithText("31").performScrollTo().performClick(); click("Guardar"); saved()
   runBlocking { repeat(3) { repo.execute(F06Command.OpenPeriod("open-$it","2027-02")) } }; refresh()
   val item=snapshot().occurrences.single(); assertEquals("2027-02-28",item.dueDate)
   open("f06pay",item.id); click("Registrar abono parcial"); text("Monto/Importe real recibido o pagado","100"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
-  open("f06template",item.templateId); click("Más opciones"); text("Vigente desde · AAAA-MM","2027-03"); text("Monto","2000"); text("Motivo de este ajuste","Revisión futura")
+  open("f06template",item.templateId); click("Más opciones"); click("Vigente desde"); ui.onNodeWithText("mar", ignoreCase = true).performClick(); text("Monto *","2000"); text("Motivo de este ajuste","Revisión futura")
   click("Ocultar opciones"); click("Guardar cambios"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("march","2027-03")) }
   val rows=snapshot().occurrences
@@ -226,11 +226,11 @@ class F06UiTest {
   assertEquals(49900000L,runBlocking { ledger.snapshot() }.accounts.single().balanceMinor)
  }
  @Test fun householdOnlyOwnShareIsSavedAndFuturePauseRetainsOriginal() {
-  open("f06template","FIXED"); text("Nombre","Hogar compartido"); text("Monto","1"); click("Más opciones"); click("Es un gasto compartido del hogar")
+  open("f06template","FIXED"); text("Nombre *","Hogar compartido"); text("Monto *","1"); click("Más opciones"); click("Es un gasto compartido del hogar")
   text("Total del hogar","3000"); text("Mi Monto/Importe fijo","1200"); text("Motivo de este ajuste","Mi parte acordada")
-  click("Ocultar opciones"); click("Guardar gasto"); saved()
+  click("Ocultar opciones"); click("Guardar"); saved()
   val template=snapshot().templates.single(); assertEquals(120000L,template.minor); assertEquals(300000L,template.householdTotalMinor)
-  open("f06template",template.id); click("Pausar desde la vigencia elegida"); click("Más opciones"); text("Vigente desde · AAAA-MM","2027-03")
+  open("f06template",template.id); click("Pausar desde la vigencia elegida"); click("Más opciones"); click("Vigente desde"); ui.onNodeWithText("mar", ignoreCase = true).performClick()
   text("Motivo de este ajuste","Pausa futura"); click("Guardar cambios"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("feb","2027-02")); repo.execute(F06Command.OpenPeriod("march","2027-03")) }
   assertEquals(listOf("2027-02"),snapshot().occurrences.map { it.nominalMonth })

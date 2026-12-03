@@ -127,7 +127,14 @@ class F05UiTest {
   assertEquals(12500L, accounts.single { it.id == "usd" }.balanceMinor)
  }
  @Test fun validationAndCancelRetainDraftWithoutPosting() {
-  expense()
+  text("Monto/Importe", "15000")
+  text("Comercio", "Comercio genérico")
+  ui.onNodeWithText("Añadir desglose").assertDoesNotExist()
+  click("Guardar")
+  ui.onNodeWithText("Seleccioná una categoría para guardar.").assertExists()
+  assertTrue(snapshot().operations.isEmpty())
+  text("Categoría", "Alimentos")
+  click("Más opciones")
   click("Añadir desglose")
   text("Categoría del desglose 1", "Alimentos")
   text("Monto/Importe del desglose 1", "14999")
@@ -249,7 +256,7 @@ class F05UiTest {
 
  @Test fun t17PartialRefundRestoresOnlyTheConsumedPurpose() {
   open("reserve"); text("Nombre del propósito", "Reserva de alimentos"); text("Monto/Importe a reservar", "460000"); click("Guardar"); saved()
-  open("expense"); expense(); click("Añadir desglose")
+  open("expense"); expense(); click("Más opciones"); click("Añadir desglose")
   text("Categoría del desglose 1", "Alimentos"); text("Monto/Importe del desglose 1", "15000")
   ui.onNodeWithContentDescription("Propósito del desglose 1").performScrollTo().performClick()
   click("Reserva de alimentos")

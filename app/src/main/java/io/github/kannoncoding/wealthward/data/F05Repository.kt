@@ -53,7 +53,10 @@ class F05Repository(private val db: WealthDatabase) {
    AccountDetail(a.id,m.getString("productId"),a.name,Currency.valueOf(a.currency),a.kind,m.text("openingDate"),m.getBoolean("archived"),balance,reserved,sub(balance,reserved),held,funded,recs.asReversed().filter { it.accountId == a.id }.maxByOrNull { it.cutDate },a.creditLimitMinor,a.openingMinor,
     m.text("cashSubtype")?.let(CashAccountSubtype::valueOf),m.text("customTypeName"),m.optBoolean("hiddenFromSummary"))
   }
-  return F05Snapshot(accounts,operations,holds,recs,state.list("audit").map { AuditDetail(it.getString("requestId"),it.getString("action"),it.getString("subjectId"),it.getString("reason")) },state.categoryCatalog(),state.reserveFunds(reserves))
+  val priority = state.optJSONArray("accountOrder")?.let { ids ->
+   (0 until ids.length()).associateBy { ids.getString(it) }
+  }.orEmpty()
+  return F05Snapshot(accounts.sortedBy { priority[it.id] ?: Int.MAX_VALUE },operations,holds,recs,state.list("audit").map { AuditDetail(it.getString("requestId"),it.getString("action"),it.getString("subjectId"),it.getString("reason")) },state.categoryCatalog(),state.reserveFunds(reserves))
  }
  internal fun operation(o: JSONObject) = OperationDetail(o.getString("id"),o.getString("date"),o.getString("type"),o.getString("accountId"),o.text("destinationId"),o.getLong("amountMinor"),o.longOrNull("destinationMinor"),o.getString("merchant"),o.getString("category"),o.getString("notes"),o.list("splits").map { ExpenseSplit(it.getString("category"),it.getLong("minor"),it.text("purposeId")) },o.text("originalId"),o.getBoolean("voided"),o.getLong("refundedMinor"),o.getLong("expenseMinor"),o.optLong("feeMinor"),o.text("rate"),o.text("rateSource"),o.optString("bookedDate",o.getString("date")),o.optString("rateDate",o.getString("date")),o.optString("fundingAccountId").takeIf { it.isNotBlank() && it!="null" },o.optString("fundingPurposeId").takeIf { it.isNotBlank() && it!="null" },o.optLong("settledMinor"),o.optJSONArray("creditAllocations")?.let { a -> (0 until a.length()).map { i -> val e=a.getJSONObject(i); CreditPaymentAllocation(e.getString("purchaseId"),e.getLong("minor"),e.text("purposeId"),e.getLong("sourceMinor")) } } ?: emptyList(),o.optBoolean("previouslyDeducted"), (o.optJSONArray("reserveEffects") ?: JSONArray()).let { effects -> (0 until effects.length()).map { effects.getJSONObject(it) } }.map { effect -> ReserveEffect(effect.getString("accountId"), effect.getString("purposeId"), effect.getLong("minor")) },o.optBoolean("fullCardPayment"),o.optLong("unallocatedCardPrincipalMinor"))
  private fun reconciliation(o: JSONObject) = ReconciliationDetail(o.getString("id"),o.getString("accountId"),o.getString("cutDate"),o.getString("balanceType"),o.getLong("observedMinor"),o.getLong("recordedMinor"),o.getLong("differenceMinor"),(0 until o.getJSONArray("reviewedIds").length()).map { o.getJSONArray("reviewedIds").getString(it) },o.getString("status"),o.getString("reason"),o.has("adjustmentId"))
@@ -217,6 +220,14 @@ class F05Repository(private val db: WealthDatabase) {
     val a=account(c.accountId,state,false); val m=meta(state,a)
     if(state.find("accounts",a.id)==null) state.appendRow("accounts",m)
     m.put("archived",c.archived)
+   }
+   is F05Command.ReorderAccounts -> {
+    val activeIds = dao.accounts().filter { it.kind != "TERM_DEBT" && !meta(state, it).getBoolean("archived") }
+     .map { it.id }.toSet()
+    if (c.accountIds.size != activeIds.size || c.accountIds.toSet() != activeIds) {
+     invalid("Las cuentas cambiaron. Revisa el orden e inténtalo de nuevo.")
+    }
+    state.put("accountOrder", JSONArray(c.accountIds))
    }
    is F05Command.Record -> {
     if (c.linkedOccurrenceId != null || c.linkedOccurrenceMinor != null) {
@@ -725,6 +736,10 @@ class F05Repository(private val db: WealthDatabase) {
    validatePlanningRestore(state,accounts)
    validateCommitmentRestore(state,requests,accounts,transactions,postings)
    val accountMap=accounts.associateBy { it.id }; val tx=transactions.associateBy { it.id }
+   if (state.has("accountOrder")) {
+    val order = state.getJSONArray("accountOrder").let { ids -> (0 until ids.length()).map { ids.getString(it) } }
+    if (order.distinct().size != order.size || order.any { id -> accountMap[id]?.kind.let { it == null || it == "TERM_DEBT" } }) fail()
+   }
    val postingsByTransaction=postings.groupBy { it.transactionId }
    val names=listOf("accounts","operations","reserves","holds","reconciliations","audit","imports")
    names.forEach { key ->

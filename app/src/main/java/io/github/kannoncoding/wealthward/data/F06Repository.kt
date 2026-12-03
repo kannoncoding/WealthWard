@@ -209,6 +209,9 @@ class F06Repository(private val db:WealthDatabase) {
     p.rows("opened").forEach { opened ->
      generate(p, opened.getString("month"), revision, operations)
     }
+    if (history.isEmpty() && c.includePastFirstOccurrence && revision.effectiveMonth < YearMonth.now(BusinessTime.zone).toString()) {
+     generate(p, revision.effectiveMonth, revision, operations, onlyTemplateId = revision.id)
+    }
    }
    is F06Command.SaveSalary -> {
     val salary = c.salary
@@ -315,12 +318,13 @@ class F06Repository(private val db:WealthDatabase) {
  private suspend fun validateTemplate(t:RecurringTemplate) { YearMonth.parse(t.effectiveMonth); YearMonth.parse(t.anchorMonth); if(t.nature !in setOf(PlanNature.FIXED,PlanNature.SUBSCRIPTION,PlanNature.INCOME)) fail("Use reserve financing or account settlement for this financial nature"); if(t.category?.isBlank() == true || t.id.isBlank() || t.name.isBlank() || t.group.isBlank() || t.version<1 || t.minor<0 || t.day !in 1..31 || t.secondDay !in 1..31 || t.intervalMonths<1 || t.monthlyContributionMinor<0) fail("Invalid recurrence"); PlanningMath.ownShare(t.householdTotalMinor ?: t.minor,t.ownPercent,t.ownFixedMinor); account(t.suggestedAccountId,t.currency,t.nature!=PlanNature.INCOME) }
  private fun generate(
   p: JSONObject, month: String, editedTemplate: RecurringTemplate? = null,
-  operations: List<OperationDetail> = emptyList(),
+  operations: List<OperationDetail> = emptyList(), onlyTemplateId: String? = null,
  ) {
   val ym=YearMonth.parse(month)
   val today = LocalDate.now(BusinessTime.zone)
   val currentOrFuture = ym >= YearMonth.from(today)
-  val versions = p.rows("templates").map(::template).filter { it.effectiveMonth <= month }.groupBy { it.id }
+  val versions = p.rows("templates").map(::template)
+   .filter { it.effectiveMonth <= month && (onlyTemplateId == null || it.id == onlyTemplateId) }.groupBy { it.id }
   val scheduleOrder = compareBy<RecurringTemplate> { it.effectiveMonth }.thenBy { it.version }
   val occurrences = p.rows("occurrences").filter { it.getString("nominalMonth") == month }.groupBy { it.getString("templateId") }
   fun canRevise(old: JSONObject) = old.isNull("previouslyDeducted") && old.isNull("confirmedMinor") &&
@@ -350,6 +354,8 @@ class F06Repository(private val db:WealthDatabase) {
     }
    }
   }
+  if (onlyTemplateId != null) return
+
   fun syncIncome(existing: List<JSONObject>, scheduled: List<JSONObject>) {
    val byId = existing.associateBy { it.getString("id") }
    val ids = scheduled.map { it.getString("id") }.toSet()
@@ -687,6 +693,7 @@ internal fun canonicalPlanning(value:Any?):Any = when(value) {
     is ReminderPreference -> field.name == "additionalDays" && value.additionalDays.isEmpty()
     is F07Command.RecordProjectPayment -> field.name == "reserveBalanceMinor" && value.reserveBalanceMinor == null
     is RecurringTemplate -> field.name == "category" && value.category == null
+    is F06Command.SaveTemplate -> field.name == "includePastFirstOccurrence" && !value.includePastFirstOccurrence
     is F06Command.Pay -> field.name == "closingPendingMinor" && value.closingPendingMinor == null
     else -> false
    }

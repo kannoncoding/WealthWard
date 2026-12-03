@@ -17,6 +17,37 @@ class F05PersistenceTest {
  private fun database() = Room.inMemoryDatabaseBuilder(context,WealthDatabase::class.java).build()
  private suspend fun F05Repository.cash(id:String="a",amount:Long=50000000,currency:Currency=Currency.CRC,kind:String="CASH",product:String=id) = execute(F05Command.CreateAccount("create:$id",id,product,"Account $id",currency,kind,amount,"2026-01-01"))
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Invalid command must fail") } catch (_:DomainFailure) {} }
+ @Test fun accountOrderSurvivesRestoreAndLeavesLedgerDataIntact(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash("a", 100_000)
+   ledger.cash("b", 200_000, Currency.USD)
+   ledger.cash("c", 300_000)
+   ledger.execute(F05Command.Record("expense", "c", "EXPENSE", 5_000, day, "Store", "Food"))
+   ledger.execute(F05Command.ArchiveAccount("archive", "b"))
+   val before = ledger.snapshot()
+   fails { ledger.execute(F05Command.ReorderAccounts("duplicates", listOf("a", "a"))) }
+   fails { ledger.execute(F05Command.ReorderAccounts("archived", listOf("c", "b", "a"))) }
+   val reorder = F05Command.ReorderAccounts("reorder", listOf("c", "a"))
+   ledger.execute(reorder)
+   ledger.execute(reorder)
+   val after = ledger.snapshot()
+   assertEquals(listOf("c", "a"), after.accounts.filterNot { it.archived }.map { it.id })
+   assertEquals(before.accounts.associateBy { it.id }, after.accounts.associateBy { it.id })
+   assertEquals(before.operations, after.operations)
+   assertEquals(1, after.audit.count { it.requestId == "reorder" })
+   val restoredDb = database()
+   try {
+    val restored = FinanceRepository(restoredDb)
+    restored.restoreFixture(repo.exportFixture())
+    assertEquals(after, restored.workspace.snapshot())
+    restored.workspace.cash("aa", 400_000)
+    assertEquals(listOf("c", "a", "aa"), restored.workspace.snapshot().accounts.filterNot { it.archived }.map { it.id })
+   } finally { restoredDb.close() }
+  } finally { db.close() }
+ }
  @Test fun fullCardPaymentPaysBookedChargesWithoutInventingPurchasesAndRoundTrips(): Unit = runBlocking {
   val db = database()
   try {

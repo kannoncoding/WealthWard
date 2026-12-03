@@ -39,7 +39,7 @@ data class F06Snapshot(val plans:List<PeriodPlan> = emptyList(), val templates:L
 sealed interface F06Command {
  val requestId:String
  data class SavePlan(override val requestId:String,val plan:PeriodPlan):F06Command
- data class SaveTemplate(override val requestId:String,val template:RecurringTemplate):F06Command
+ data class SaveTemplate(override val requestId:String,val template:RecurringTemplate,val includePastFirstOccurrence:Boolean=false):F06Command
  data class SaveSalary(override val requestId:String,val salary:SalaryVersion):F06Command
  data class SaveExtraIncome(override val requestId:String,val income:ExtraIncomeVersion):F06Command
  data class PrepareNextPeriod(override val requestId:String,val month:String):F06Command
@@ -85,7 +85,9 @@ object PlanningMath {
   if(delta<0 || template.paused || template.cancelled) return emptyList()
   val interval=when(template.frequency) { Recurrence.ANNUAL->12; Recurrence.EVERY_N_MONTHS->template.intervalMonths; else->1 }; require(interval>0)
   if(delta%interval!=0L) return emptyList()
-  return if(template.frequency==Recurrence.TWO_SLOTS) listOf(due(month,template.day),due(month,template.secondDay)) else listOf(due(month,template.day))
+  return dueDays(month, template.frequency, template.day, template.secondDay)
  }
+ fun dueDays(month: YearMonth, frequency: Recurrence, day: Int, secondDay: Int): List<LocalDate> =
+  if (frequency == Recurrence.TWO_SLOTS) listOf(due(month, day), due(month, secondDay)) else listOf(due(month, day))
 }
 

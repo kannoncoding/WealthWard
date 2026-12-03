@@ -49,44 +49,61 @@ internal class Fields(val draft: Drafts, val busy: Boolean) {
  }
  fun date(key: String = "date", default: String = today()): String = required(key, localized("fecha"), default).also { try { LocalDate.parse(it) } catch (_: Exception) { throw IllegalArgumentException(localized("Elige una fecha válida.")) } }
  fun optionalDate(key: String, default: String = ""): String? = value(key, default).trim().ifBlank { null }?.also { try { LocalDate.parse(it) } catch (_: Exception) { throw IllegalArgumentException(localized("Elige una fecha válida.")) } }
- @Composable fun calendar(key: String, label: String, default: String = "", optional: Boolean = false) {
+ @Composable fun calendar(key: String, label: String, default: String = "", optional: Boolean = false, required: Boolean = false, error: String? = null) {
   val storageKey = "${draft.scope}:$key"
   LaunchedEffect(storageKey) { if (!draft.values.containsKey(storageKey)) draft.values[storageKey] = default }
-  key(storageKey) { CalendarDateField(label, value(key, default), enabled = !busy, optional = optional) { draft.set(key, it) } }
+  key(storageKey) { CalendarDateField(label, value(key, default), enabled = !busy, optional = optional, required = required, error = error) { draft.set(key, it) } }
  }
- @Composable fun text(key: String, label: String, default: String = "", numeric: Boolean = false, lines: Int = 1, signed: Boolean = false) {
+ @Composable fun text(key: String, label: String, default: String = "", numeric: Boolean = false, lines: Int = 1, signed: Boolean = false, required: Boolean = false, error: String? = null, prefix: (@Composable () -> Unit)? = null) {
   val storageKey = "${draft.scope}:$key"
   LaunchedEffect(storageKey) { if (!draft.values.containsKey(storageKey)) draft.values[storageKey] = default }
-  input(value(key, default), label, numeric, lines, signed = signed) { draft.set(key, it) }
+  input(value(key, default), label, numeric, lines, prefix = prefix, signed = signed, required = required, error = error) { draft.set(key, it) }
  }
- @Composable fun input(value: String, label: String, numeric: Boolean = false, lines: Int = 1, prefix: (@Composable () -> Unit)? = null, signed: Boolean = false, onChange: (String) -> Unit) {
-  val fieldLabel: (@Composable () -> Unit)? = if (prefix == null) ({ Text(label) }) else null
-  if (prefix != null) Text(label, style = MaterialTheme.typography.labelLarge)
+ @Composable fun input(value: String, label: String, numeric: Boolean = false, lines: Int = 1, prefix: (@Composable () -> Unit)? = null, signed: Boolean = false, required: Boolean = false, error: String? = null, placeholder: String? = null, trailingIcon: (@Composable () -> Unit)? = null, onChange: (String) -> Unit) {
+  val displayLabel = if (required) "$label *" else label
+  val fieldLabel: (@Composable () -> Unit)? = if (prefix == null || required) ({ Text(displayLabel) }) else null
+  if (prefix != null && !required) Text(displayLabel, style = MaterialTheme.typography.labelLarge)
+  val supportingText: (@Composable () -> Unit)? = error?.let { { Text(it) } }
+  val placeholderContent: (@Composable () -> Unit)? = placeholder?.let { { Text(it) } }
   val sign = if (signed) parseFxDecimal(value, signed = true)?.signum() else null
   val style = LocalTextStyle.current
-  OutlinedTextField(value, onChange, label = fieldLabel, prefix = prefix, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { contentDescription = label }, singleLine = lines == 1, minLines = lines, textStyle = if (sign == null) style else style.copy(color = LocalPalette.current.balanceColor(sign)), keyboardOptions = KeyboardOptions(keyboardType = if (numeric && !signed) KeyboardType.Decimal else KeyboardType.Text))
+  OutlinedTextField(value, onChange, label = fieldLabel, prefix = prefix, enabled = !busy,
+   trailingIcon = trailingIcon, placeholder = placeholderContent, supportingText = supportingText, isError = error != null,
+   modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { contentDescription = label },
+   singleLine = lines == 1, minLines = lines, textStyle = if (sign == null) style else style.copy(color = LocalPalette.current.balanceColor(sign)), keyboardOptions = KeyboardOptions(keyboardType = if (numeric && !signed) KeyboardType.Decimal else KeyboardType.Text))
  }
- @Composable fun choice(key: String, label: String, choices: List<Pair<String, String>>, default: String = ""): String {
+ @Composable fun choice(key: String, label: String, choices: List<Pair<String, String>>, default: String = "", visible: Boolean = true, required: Boolean = false, error: String? = null): String {
   val validDefault = default.takeIf { id -> choices.any { it.first == id } } ?: choices.firstOrNull()?.first.orEmpty()
   val selected = value(key, validDefault).takeIf { id -> choices.any { it.first == id } } ?: validDefault
+  if (!visible) return selected
   var expanded by remember { mutableStateOf(false) }
   Column {
-   Text(label, style = MaterialTheme.typography.labelLarge)
+   if (!required) Text(label, style = MaterialTheme.typography.labelLarge)
    Box {
-    OutlinedButton(onClick = { expanded = true }, enabled = !busy && choices.isNotEmpty(), colors = outlineActionColors(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = label }) { Text(choices.find { it.first == selected }?.second ?: localized("Sin opciones elegibles")) }
+    OutlinedButton(onClick = { expanded = true }, enabled = !busy && choices.isNotEmpty(), colors = outlineActionColors(), modifier = Modifier.fillMaxWidth().heightIn(min = if (required) 56.dp else 48.dp).semantics { contentDescription = label }) {
+     val selectedLabel = choices.find { it.first == selected }?.second ?: localized("Sin opciones elegibles")
+     if (required) {
+      Column(Modifier.weight(1f)) {
+       Text("$label *", style = MaterialTheme.typography.labelMedium)
+       Text(selectedLabel, style = MaterialTheme.typography.bodyLarge)
+      }
+      Text("⌄")
+     } else Text(selectedLabel)
+    }
     DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
      choices.forEach { (id, title) -> DropdownMenuItem(text = { Text(title) }, onClick = { draft.set(key, id); expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) }
     }
    }
+   error?.let { InlineFieldError(it) }
   }
   return selected
  }
- @Composable fun check(key: String, label: String, default: Boolean = false): Boolean {
+ @Composable fun check(key: String, label: String, default: Boolean = false, visible: Boolean = true): Boolean {
   val checked = value(key, default.toString()) == "true"
-  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = !busy, role = Role.Checkbox, onValueChange = { draft.set(key, it.toString()) }), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Checkbox(checked, null, enabled = !busy); Text(label, modifier = Modifier.weight(1f)) }
+  if (visible) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = !busy, role = Role.Checkbox, onValueChange = { draft.set(key, it.toString()) }), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Checkbox(checked, null, enabled = !busy); Text(label, modifier = Modifier.weight(1f)) }
   return checked
  }
- @Composable fun account(key: String, label: String, accounts: List<AccountDetail>, default: String = ""): String = choice(key, label, accounts.map { it.id to "${it.name} · ${it.currency}${if (it.kind == "LIABILITY") localized(" · Crédito") else ""}${if (it.archived) localized(" · Archivada") else ""}" }, default)
+ @Composable fun account(key: String, label: String, accounts: List<AccountDetail>, default: String = "", required: Boolean = false, error: String? = null): String = choice(key, label, accounts.map { it.id to "${it.name} · ${it.currency}${if (it.kind == "LIABILITY") localized(" · Crédito") else ""}${if (it.archived) localized(" · Archivada") else ""}" }, default, required = required, error = error)
 }
 
 private class FxTransferFields(private val fields: Fields, private val origin: Currency, private val target: Currency) {
@@ -166,6 +183,9 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  var command: (() -> F05Command)? = null
  var saveLabel = localized("Guardar")
  var readyToSave = true
+ val basicExpense = action == "expense"
+ var triedBasicSave by remember(action, subject) { mutableStateOf(false) }
+ var basicExpenseValid = true
  val firstSummaryAccount = action == "account" && subject == "summary-first-account"
  when (action) {
   "account" -> {
@@ -321,44 +341,79 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
    val accounts = if (action == "expenseFund") cash.filter { account ->
     selectedFund?.balances?.any { it.accountId == account.id && it.minor > 0L } == true
    } else if (type == "CREDIT_PURCHASE") credit else cash
-   val account = f.account("account", if (type == "CREDIT_PURCHASE") localized("Tarjeta y moneda de la compra") else localized("Cuenta y moneda"), accounts, operation?.accountId ?: selectedAccount?.id ?: selectedFund?.preferredAccountId.orEmpty())
-   val alreadyDeducted = type != "INCOME" && action != "expenseFund" && f.check("alreadyDeducted", localized("Este pago ya se había descontado de la cuenta seleccionada"), operation?.previouslyDeducted == true)
-   if (alreadyDeducted) Text(localized("Se registrará el gasto sin volver a cambiar el saldo."))
+   val accountError = if (basicExpense && accounts.isEmpty()) localized("Selecciona una cuenta elegible.") else null
+   val accountLabel = when {
+    basicExpense -> localized("Cuenta")
+    type == "CREDIT_PURCHASE" -> localized("Tarjeta y moneda de la compra")
+    else -> localized("Cuenta y moneda")
+   }
+   val account = f.account("account", accountLabel, accounts,
+    operation?.accountId ?: selectedAccount?.id ?: selectedFund?.preferredAccountId.orEmpty(),
+    required = basicExpense, error = accountError.takeIf { triedBasicSave })
    val current = active.find { it.id == account }
+   val advanced = !basicExpense || f.value("showExpenseOptions", "false") == "true"
+   val amountDefault = operation?.let { decimal(it.amountMinor) }.orEmpty()
+   val dateDefault = operation?.date ?: today()
+   val merchantDefault = operation?.merchant.orEmpty()
+   val categoryDefault = operation?.category.orEmpty()
+   if (basicExpense) {
+    val amountError = runCatching {
+     f.amount(default = amountDefault, allowZero = f.value("alreadyDeducted") == "true", signed = true)
+    }.exceptionOrNull()?.message
+    val merchantError = if (f.value("merchant", merchantDefault).isBlank()) localized("Completa {0}.", localized("comercio")) else null
+    val categoryError = if (f.value("category", categoryDefault).isBlank()) localized("Seleccioná una categoría para guardar.") else null
+    val dateError = runCatching { f.date(default = dateDefault) }.exceptionOrNull()?.message
+    basicExpenseValid = listOf(accountError, amountError, merchantError, categoryError, dateError).all { it == null }
+    val currencyPrefix: (@Composable () -> Unit)? = current?.let { selected ->
+     { Text(if (selected.currency == Currency.CRC) "₡" else "US$") }
+    }
+    f.text("amount", localized("Monto/Importe"), amountDefault, numeric = true, signed = true,
+     required = true, error = amountError.takeIf { triedBasicSave }, prefix = currencyPrefix)
+    f.text("merchant", localized("Comercio"), merchantDefault, required = true, error = merchantError.takeIf { triedBasicSave })
+    f.category("category", localized("Categoría"), snapshot.categories, categoryDefault, required = true, error = categoryError.takeIf { triedBasicSave })
+    f.calendar("date", localized("Fecha"), dateDefault, required = true, error = dateError.takeIf { triedBasicSave })
+    Action(localized("Más opciones"), !busy) { draft.set("showExpenseOptions", (!advanced).toString()) }
+   }
+   val alreadyDeducted = type != "INCOME" && action != "expenseFund" && f.check("alreadyDeducted", localized("Este pago ya se había descontado de la cuenta seleccionada"), operation?.previouslyDeducted == true, visible = advanced)
+   if (advanced && alreadyDeducted) Text(localized("Se registrará el gasto sin volver a cambiar el saldo."))
    val funding = if (type == "CREDIT_PURCHASE" && !alreadyDeducted) f.choice("fundingAccount", localized("Origen previsto del pago (opcional)"), listOf("" to localized("Sin origen confirmado")) + cash.filter { it.currency == current?.currency }.map { it.id to "${it.name} · ${it.currency}" }, operation?.fundingAccountId.orEmpty()) else ""
    val fundingPurpose = if (type == "CREDIT_PURCHASE" && funding.isNotBlank()) f.choice("fundingPurpose", localized("Propósito previsto (no se consume al comprar)"), listOf("" to localized("Sin reserva prevista")) + cash.find { it.id == funding }?.reserves.orEmpty().map { it.purposeId to it.name }, operation?.fundingPurposeId.orEmpty()) else ""
-   Text(localized("Moneda: {0}", current?.currency ?: localized("Selecciona una cuenta")) + if (type == "CREDIT_PURCHASE" && !alreadyDeducted) localized(" · La compra aumenta la deuda. El pago se registra por separado.") else "")
-   f.text("amount", localized("Monto/Importe"), operation?.let { decimal(it.amountMinor) }.orEmpty(), true, signed = true)
-   f.calendar("date", localized("Fecha"), operation?.date ?: today())
-   f.text("merchant", if (type == "INCOME") localized("Origen del ingreso") else localized("Comercio"), operation?.merchant.orEmpty())
-   f.category("category", localized("Categoría"), snapshot.categories, operation?.category.orEmpty())
-   f.text("notes", localized("Notas (opcional)"), operation?.notes.orEmpty(), lines = 2)
+   if (!basicExpense) {
+    Text(localized("Moneda: {0}", current?.currency ?: localized("Selecciona una cuenta")) + if (type == "CREDIT_PURCHASE" && !alreadyDeducted) localized(" · La compra aumenta la deuda. El pago se registra por separado.") else "")
+    f.text("amount", localized("Monto/Importe"), amountDefault, true, signed = true)
+    f.calendar("date", localized("Fecha"), dateDefault)
+    f.text("merchant", if (type == "INCOME") localized("Origen del ingreso") else localized("Comercio"), merchantDefault)
+    f.category("category", localized("Categoría"), snapshot.categories, categoryDefault)
+   }
+   if (advanced) f.text("notes", localized("Notas (opcional)"), operation?.notes.orEmpty(), lines = 2)
    val count = f.value("splitCount", operation?.splits?.size?.toString() ?: "0").toIntOrNull() ?: 0
    val fundedBalances = current?.reserves.orEmpty().filter { it.minor > 0L }
    val wholePurpose = when {
     action == "expenseFund" -> selectedFund?.purposeId
     action == "expense" && !alreadyDeducted && count == 0 -> f.choice("expensePurpose", localized("Financiación del gasto"),
-     listOf("" to localized("Dinero sin asignar")) + fundedBalances.map { it.purposeId to "${it.name} · ${money(it.minor, current!!.currency)}" }).ifBlank { null }
+     listOf("" to localized("Dinero sin asignar")) + fundedBalances.map { it.purposeId to "${it.name} · ${money(it.minor, current!!.currency)}" }, visible = advanced).ifBlank { null }
     else -> null
    }
    if (action == "expenseFund") Text(selectedFund?.name.orEmpty())
-   Text(localized("Desglose por categoría · suma exacta al Monto/Importe"), style = MaterialTheme.typography.titleMedium)
+   if (advanced) Text(localized("Desglose por categoría · suma exacta al Monto/Importe"), style = MaterialTheme.typography.titleMedium)
    val splitPurposes = mutableListOf<String?>()
    repeat(count) { index ->
     val initial = operation?.splits?.getOrNull(index)
-    f.category("splitCategory$index", localized("Categoría del desglose {0}", index + 1), snapshot.categories, initial?.category.orEmpty())
-    f.text("splitAmount$index", localized("Monto/Importe del desglose {0}", index + 1), initial?.let { decimal(it.minor) }.orEmpty(), true, signed = true)
+    if (advanced) {
+     f.category("splitCategory$index", localized("Categoría del desglose {0}", index + 1), snapshot.categories, initial?.category.orEmpty())
+     f.text("splitAmount$index", localized("Monto/Importe del desglose {0}", index + 1), initial?.let { decimal(it.minor) }.orEmpty(), true, signed = true)
+    }
     val purpose = if (wholePurpose != null) wholePurpose else if (!alreadyDeducted && type != "CREDIT_PURCHASE")
      f.choice("splitPurpose$index", localized("Propósito del desglose {0}", index + 1), listOf("" to localized("Sin reserva")) +
-      (if (type == "EXPENSE" && action != "correct") fundedBalances else current?.reserves.orEmpty()).map { it.purposeId to it.name }, initial?.purposeId.orEmpty()).ifBlank { null } else null
+      (if (type == "EXPENSE" && action != "correct") fundedBalances else current?.reserves.orEmpty()).map { it.purposeId to it.name }, initial?.purposeId.orEmpty(), visible = advanced).ifBlank { null } else null
     splitPurposes.add(purpose)
-    Action(localized("Quitar desglose {0}", index + 1), !busy) {
+    if (advanced) Action(localized("Quitar desglose {0}", index + 1), !busy) {
      for (j in index until count - 1) listOf("splitCategory", "splitAmount", "splitPurpose").forEach { key -> draft.set("$key$j", f.value("$key${j + 1}", operation?.splits?.getOrNull(j + 1)?.let { next -> when (key) { "splitCategory" -> next.category; "splitAmount" -> decimal(next.minor); else -> next.purposeId.orEmpty() } }.orEmpty())) }
      draft.set("splitCount", (count - 1).toString())
     }
    }
-   Action(localized("Añadir desglose"), !busy) { draft.set("splitCount", (count + 1).toString()) }
-   if (count > 0) {
+   if (advanced) Action(localized("Añadir desglose"), !busy) { draft.set("splitCount", (count + 1).toString()) }
+   if (advanced && count > 0) {
     val total = runCatching {
      (0 until count).fold(0L) { sum, index ->
       val initial = operation?.splits?.getOrNull(index)?.let { decimal(it.minor) }.orEmpty()
@@ -448,9 +503,15 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
    }
   }
   "transfer", "withdraw", "fx", "payment", "moveReserve" -> {
-   val sources = if (action == "moveReserve" && selectedFund != null) cash.filter { account ->
-    selectedFund.balances.any { it.accountId == account.id && it.minor > 0 }
-   } else cash
+   val cardToPay = selectedAccount?.takeIf { action == "payment" && it.kind == "LIABILITY" && !it.archived }
+   val sources = when {
+    cardToPay != null -> cash.filter { it.currency == cardToPay.currency }
+    action == "payment" -> cash.filter { account -> credit.any { it.currency == account.currency } }
+    action == "moveReserve" && selectedFund != null -> cash.filter { account ->
+     selectedFund.balances.any { it.accountId == account.id && it.minor > 0 }
+    }
+    else -> cash
+   }
    val source = f.account("source", localized("Cuenta de origen"), sources, selectedAccount?.id ?: selectedFund?.preferredAccountId.orEmpty())
    val origin = cash.find { it.id == source }
    val destinations = (if (action == "payment") credit else cash).filter { candidate ->
@@ -631,6 +692,10 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
   "import" -> ImportForm(snapshot, draft, busy, onError, onSubmit, preview)
  }
  if (command != null) Button(onClick = {
+  if (basicExpense) {
+   triedBasicSave = true
+   if (!basicExpenseValid) return@Button
+  }
   try {
    val value = command()
    val expense = when (value) {
@@ -651,7 +716,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
    } else onSubmit(value)
   } catch (e: Exception) { onError(userError(e)) }
  }, enabled = !busy && readyToSave, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-  colors = if (action == "credit" || firstSummaryAccount) ButtonDefaults.buttonColors(
+  colors = if (basicExpense || action == "credit" || firstSummaryAccount) ButtonDefaults.buttonColors(
    containerColor = Turquoise, contentColor = androidx.compose.ui.graphics.Color(0xFF161616)
   ) else ButtonDefaults.buttonColors()
  ) { Text(if (busy) localized("Guardando…") else saveLabel) }
