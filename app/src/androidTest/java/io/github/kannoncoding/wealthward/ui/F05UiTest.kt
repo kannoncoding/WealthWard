@@ -50,7 +50,7 @@ class F05UiTest {
      Text(status.value)
      if (action.value.isNotEmpty()) F05Form(action.value, subject.value, state.value, draft, false, { status.value = it }, { command ->
       scope.launch { try { repo.execute(command); state.value = repo.snapshot(); draft.clear(); status.value = "Guardado" } catch (e: Exception) { status.value = userError(e) } }
-     }, { action.value = "" }, { repo.previewImport(it) })
+     }, { action.value = "" }, { repo.previewImport(it) }, reconciliationPreview = repo::previewReconciliation)
     }
    }
   }
@@ -189,7 +189,8 @@ class F05UiTest {
   runBlocking { repo.execute(F05Command.CreateAccount("t10-account", "t10", "t10", "Cuenta de corte", Currency.CRC, "CASH", 50000000, "2026-01-01")) }
   ui.runOnIdle { state.value = snapshot() }
   open("reconcile", "t10")
-  text("Saldo observado (puede ser negativo)", "497500")
+  text("Saldo en el banco", "497500")
+  ui.waitUntil(5_000) { ui.onAllNodesWithText("Diferencia").fetchSemanticsNodes().isNotEmpty() }
   click("Comparar sin modificar saldo"); saved()
   val result = snapshot()
   assertEquals(-250000L, result.reconciliations.last().differenceMinor)
@@ -203,8 +204,9 @@ class F05UiTest {
    state.value = repo.snapshot()
   }
   open("editReconciliation", "review")
-  ui.onNodeWithContentDescription("Saldo observado (puede ser negativo)").assertTextContains("499990.00")
-  text("Saldo observado (puede ser negativo)", "499980")
+  ui.onNodeWithContentDescription("Saldo en el banco").assertTextContains("499990.00")
+  text("Saldo en el banco", "499980")
+  ui.waitUntil(5_000) { ui.onAllNodesWithText("Diferencia").fetchSemanticsNodes().isNotEmpty() }
   click("Comparar sin modificar saldo")
   saved()
   assertEquals(-2000L, snapshot().reconciliations.single().differenceMinor)
@@ -217,6 +219,28 @@ class F05UiTest {
   assertTrue(snapshot().reconciliations.isEmpty())
   assertTrue(snapshot().operations.isEmpty())
   assertEquals(50000000L, snapshot().accounts.first { it.id == "a" }.balanceMinor)
+ }
+
+ @Test fun reconciliationHidesMovementsAndAppliesAdjustmentFromTheComparison() {
+  runBlocking {
+   repo.execute(F05Command.Record("cut-expense","a","EXPENSE",1_000L,"2026-11-01","Internet al corte","Servicios"))
+   state.value = repo.snapshot()
+  }
+  open("reconcile","a")
+  text("Saldo en el banco","499970")
+  ui.waitUntil(5_000) { ui.onAllNodesWithText("Diferencia").fetchSemanticsNodes().isNotEmpty() }
+  ui.onNodeWithText("Internet al corte").assertDoesNotExist()
+  click("Ver movimientos al corte")
+  ui.onNodeWithText("Internet al corte").assertExists()
+  click("Comparar y ajustar saldo")
+  ui.onNodeWithText("Confirmar conciliación").assertExists()
+  assertTrue(snapshot().reconciliations.isEmpty())
+  ui.onNodeWithText("Aplicar ajuste").performClick()
+  saved()
+  val result = snapshot()
+  assertTrue(result.reconciliations.single().applied)
+  assertEquals(49_997_000L,result.accounts.first { it.id=="a" }.balanceMinor)
+  assertEquals(-2_000L,result.operations.single { it.type=="ADJUSTMENT" }.amountMinor)
  }
 
  @Test fun independentT04FundsEmergencyWithoutChangingBank() {

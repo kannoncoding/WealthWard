@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.kannoncoding.wealthward.data.projectFundId
+import io.github.kannoncoding.wealthward.data.savingPurpose
 import io.github.kannoncoding.wealthward.domain.*
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -27,6 +28,7 @@ internal fun f07Title(action: String) = when (action) {
  "f07installment" -> localized("Pagar cuota")
  "f07extra" -> localized("Registrar abono extraordinario")
  "f07goal" -> localized("Nueva meta")
+ "f07editGoal" -> localized("Editar meta")
  "f07contribute" -> localized("Agregar ahorro")
  "f07withdraw" -> localized("Retirar ahorro")
  "f07reallocate" -> localized("Reasignar ahorro")
@@ -47,6 +49,9 @@ internal fun f07Title(action: String) = when (action) {
  draft: Drafts, busy: Boolean, onError: (String) -> Unit, submit: (F07Command) -> Unit, cancel: () -> Unit,
  createSavingsAccount: ((Currency) -> Unit)? = null,
  createDebtAccount: ((Currency) -> Unit)? = null,
+ editSavingsGoal: (F05Command) -> Unit = {},
+ extraIncomes: List<ExtraIncomeVersion> = emptyList(),
+ accountDetails: List<AccountDetail> = emptyList(),
 ) {
  val f = Fields(draft, busy)
  val cash = ledger.accounts.filter { !it.archived && it.kind == "CASH" }
@@ -64,20 +69,28 @@ internal fun f07Title(action: String) = when (action) {
  }
  var pendingPayment by remember(action, subject) { mutableStateOf<F07Command.RecordProjectPayment?>(null) }
  val savingsGoal = plan.savings.find { it.goal.id == subject }?.goal
+ if (action == "f07goal" || action == "f07editGoal") {
+  val fund = savingsGoal?.let { goal -> ledger.funds.find { it.id == savingPurpose(goal.id) && !it.archived } }
+  if (action == "f07editGoal" && (savingsGoal == null || fund == null)) Text(localized("El registro solicitado no está disponible."))
+  else {
+   val activeAccount = fund?.preferredAccountId?.takeIf { id -> cash.any { it.id == id } }
+   SavingGoalEditor(savingsGoal, fund?.copy(preferredAccountId = activeAccount), f, extraIncomes, accountDetails, onError, submit, editSavingsGoal, cancel)
+  }
+  return
+ }
  val missingSavingsFunding = action == "f07contribute" && savingsGoal != null &&
   savingsFundingAccounts(savingsGoal, cash, ledger.funds).isEmpty()
  val command = when (action) {
   "f07debt", "f07maturity", "f07verify", "f07installment", "f07extra" -> DebtFields(action, subject, plan, cash, f)
   "f07editLoan" -> plan.debts.find { it.debt.id == subject && it.debt.kind == DebtKind.PERSONAL_LOAN }
    ?.let { EditLoanFields(it, ledger.accounts.filter { account -> account.kind == "CASH" }, f) }
-  "f07goal", "f07contribute", "f07withdraw", "f07reallocate", "f07transfer", "f07external" -> SavingFields(action, subject, month, plan, cash, ledger.funds, f, createSavingsAccount)
+  "f07contribute", "f07withdraw", "f07reallocate", "f07transfer", "f07external" -> SavingFields(action, subject, month, plan, cash, ledger.funds, f, createSavingsAccount)
   "f07project", "f07item", "f07projectlink", "f07projectpay" -> ProjectFields(action, subject, plan, ledger, cash, f)
   "f07statement", "f07statementpay", "f07evidence" -> CreditFields(action, subject, plan, ledger, f)
   else -> null
  }
  if (command == null && !missingSavingsFunding) Text(localized("El registro solicitado no está disponible."))
  else if (command != null) Action(localized(when (action) {
-  "f07goal" -> "Crear meta"
   "f07contribute" -> "Agregar ahorro"
   else -> "Guardar"
  }), enabled = !busy, accent = action == "f07debt") {
@@ -96,7 +109,7 @@ internal fun f07Title(action: String) = when (action) {
     unassignedMinor = (payment.minor - balance).coerceAtLeast(0L))
   }
  }
- if (action != "f07debt") Action(localized(if (missingSavingsFunding || action == "f07goal") "Cancelar" else "Volver"), enabled = !busy, onClick = cancel)
+ if (action != "f07debt") Action(localized(if (missingSavingsFunding) "Cancelar" else "Volver"), enabled = !busy, onClick = cancel)
 }
 
 @Composable
@@ -443,21 +456,6 @@ private fun savingsFundingAccounts(goal: SavingGoal, cash: List<AccountDetail>, 
 ): (() -> F07Command)? {
  val status = plan.savings.find { it.goal.id == subject }
  val goal = status?.goal
- if (action == "f07goal") {
-  f.text("name", localized("Nombre de la meta"))
-  f.text("group", localized("Grupo visual"), "Ahorro")
-  val currency = f.currency()
-  f.text("target", localized("Monto objetivo"), numeric = true)
-  f.calendar("targetDate", localized("Fecha objetivo"), optional = true, emptyLabel = localized("Sin fecha objetivo"))
-  f.text("priority", localized("Prioridad (1 es la mayor)"), "1", numeric = true)
-  f.input(f.value("monthly"), localized("Aporte mensual"), numeric = true, placeholder = localized("Sin definir")) { f.draft.set("monthly", it) }
-  return {
-   val id = f.draft.request()
-   F07Command.SaveGoal(id, SavingGoal(id, f.required("name", localized("nombre")), f.required("group", localized("grupo visual")),
-    currency, f.amount("target", localized("objetivo")), f.optionalDate("targetDate"), f.positiveInt("priority", localized("prioridad")),
-    f.value("monthly").takeIf { it.isNotBlank() }?.let { f.amount("monthly", localized("aporte mensual"), allowZero = true) }))
-  }
- }
  if (status == null || goal == null) return null
  val type = when (action) {
   "f07contribute" -> SavingAction.CONTRIBUTE

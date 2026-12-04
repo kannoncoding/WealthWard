@@ -78,6 +78,7 @@ data class SavingGoal(
     val targetDate: String?,
     val priority: Int,
     val monthlyMinor: Long?,
+    val extraIncomeId: String? = null,
 )
 data class SavingEvent(
     val id: String,

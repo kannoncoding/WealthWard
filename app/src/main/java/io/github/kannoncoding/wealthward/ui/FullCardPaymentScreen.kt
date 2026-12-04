@@ -53,6 +53,7 @@ internal fun FullCardPaymentScreen(
     back: () -> Unit,
     open: (String, String) -> Unit,
     returnToCard: () -> Unit,
+    returnToAccounts: () -> Unit = back,
     chooseSource: (String, Long) -> Unit,
     confirm: () -> Unit,
 ) {
@@ -237,7 +238,7 @@ internal fun FullCardPaymentScreen(
                     PaymentValue(localized("Crédito disponible"), "${currency.name} ${BigDecimal.valueOf(card.creditLimitMinor, 2).add(BigDecimal.valueOf(card.balanceMinor, 2)).subtract(BigDecimal.valueOf(card.heldMinor, 2)).toPlainString()}")
                 }
                 Spacer(Modifier.height(27.dp))
-                PaymentButton(localized("Volver a Cuentas"), back, Modifier.fillMaxWidth())
+                PaymentButton(localized("Volver a Cuentas"), returnToAccounts, Modifier.fillMaxWidth())
             }
         }
     }

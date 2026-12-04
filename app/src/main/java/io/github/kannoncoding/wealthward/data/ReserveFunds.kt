@@ -19,7 +19,18 @@ internal fun JSONObject.editedGoal(goal: SavingGoal): SavingGoal {
         targetDate = if (profile.has("targetDate")) profile.f07Text("targetDate") else goal.targetDate,
         priority = profile.optInt("priority", goal.priority),
         monthlyMinor = if (profile.has("monthlyMinor")) profile.f07OptionalLong("monthlyMinor") else goal.monthlyMinor,
+        extraIncomeId = if (profile.has("extraIncomeId")) profile.f07Text("extraIncomeId") else goal.extraIncomeId,
     )
+}
+
+internal fun JSONObject.validateScheduledIncomeLink(incomeId: String, currency: Currency, fundId: String) {
+    val source = optJSONObject("f06")?.savingsIncomeSources().orEmpty().find { it.id == incomeId }
+    if (source == null || source.currency != currency || source.paused ||
+        commitments().f07Rows("goals").map { editedGoal(it.savingGoal()) }.any {
+            val id = savingPurpose(it.id)
+            id != fundId && !fundIsArchived(id) && it.extraIncomeId == incomeId
+        })
+        f07Invalid("Select an active same-currency income that has no linked savings goal.")
 }
 
 internal fun JSONObject.editedProject(project: Project): Project {
@@ -84,6 +95,9 @@ internal fun JSONObject.editReserveFund(id: String, details: ReserveFundDetails,
         if ((details.priority ?: 0) <= 0 || (details.monthlyMinor ?: 0L) < 0L)
             f07Invalid("Enter valid savings planning details")
         details.targetDate?.let(LocalDate::parse)
+        details.extraIncomeId?.takeIf { it.isNotBlank() }?.let { incomeId ->
+            validateScheduledIncomeLink(incomeId, checkNotNull(fund.currency), id)
+        }
     }
     val profile = ensureFundProfile(id).put("name", details.name.trim())
         .put("preferredAccountId", details.preferredAccountId ?: JSONObject.NULL)
@@ -92,6 +106,7 @@ internal fun JSONObject.editReserveFund(id: String, details: ReserveFundDetails,
     }
     if (fund.kind == ReserveFundKind.SAVING) {
         profile.put("targetDate", details.targetDate ?: JSONObject.NULL).put("priority", details.priority).put("monthlyMinor", details.monthlyMinor ?: JSONObject.NULL)
+        details.extraIncomeId?.let { profile.put("extraIncomeId", it.takeIf(String::isNotBlank) ?: JSONObject.NULL) }
     }
 }
 

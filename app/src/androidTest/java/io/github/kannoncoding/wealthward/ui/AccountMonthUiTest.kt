@@ -36,6 +36,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.kannoncoding.wealthward.domain.Currency
+import io.github.kannoncoding.wealthward.domain.F05Snapshot
+import io.github.kannoncoding.wealthward.domain.F06Snapshot
+import io.github.kannoncoding.wealthward.domain.F07Snapshot
 import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.PlannedOccurrence
 import io.github.kannoncoding.wealthward.domain.RecurringTemplate
@@ -246,7 +249,7 @@ class AccountMonthUiTest {
 
     @Test fun financeHubOpensEachModuleInTheRequestedOrder() {
         val routes = mutableListOf<String>()
-        val sections = listOf("Cuentas", "Gastos y Suscripciones", "Ingresos Fijos", "Deudas y Préstamos", "Ahorros y Metas")
+        val sections = listOf("Calculadora", "Cuentas", "Gastos Fijos y Suscripciones", "Ingresos Fijos", "Ahorros y Metas", "Deudas y Préstamos")
         ui.setContent {
             WealthTheme(false) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -264,9 +267,51 @@ class AccountMonthUiTest {
         sections.forEach { ui.onNodeWithText(it).performScrollTo().performClick() }
         ui.runOnIdle {
             org.junit.Assert.assertEquals(
-                listOf("sectionFinancialAccounts", "sectionBills", "sectionIncome", "sectionDebt", "sectionFinancialSavings"),
+                listOf("calculator", "sectionFinancialAccounts", "sectionBills", "sectionIncome", "sectionFinancialSavings", "sectionDebt"),
                 routes,
             )
         }
+    }
+
+    @Test fun monthlyBillsShowOnlySelectedMonthAndItsPaymentState() {
+        val month = mutableStateOf("2026-11")
+        val previous = PlannedOccurrence(
+            "internet:2026-11:0", "internet", 1, "2026-11", 0, "Internet Casa", "Hogar",
+            PlanNature.SUBSCRIPTION, Currency.CRC, "2026-11-12",
+            2_000_000, null, 2_000_000, 0, null, null, false, emptyList(),
+        )
+        val current = previous.copy(
+            id = "internet:2026-12:0", nominalMonth = "2026-12", dueDate = "2026-12-12",
+            paidMinor = 0, pendingMinor = 2_000_000, paymentPendingMinor = 2_000_000,
+        )
+        val partial = current.copy(
+            id = "electricity:2026-12:0", templateId = "electricity", name = "Electricidad",
+            paidMinor = 1_400_000, pendingMinor = 600_000, paymentPendingMinor = 600_000,
+        )
+        val oldArrears = current.copy(
+            id = "water:2026-10:0", templateId = "water", name = "Agua",
+            nominalMonth = "2026-10", dueDate = "2026-10-12",
+        )
+        val plan = F06Snapshot(occurrences = listOf(previous, current, partial, oldArrears))
+        ui.setContent {
+            WealthTheme(false) {
+                Column {
+                    ConfigurationSection("sectionBills", month.value, { month.value = it }, plan,
+                        F07Snapshot(), F05Snapshot(), { _, _ -> }, back = {})
+                }
+            }
+        }
+        ui.onNodeWithText("Pagado", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("Electricidad").assertDoesNotExist()
+        ui.onNodeWithText("Agua").assertDoesNotExist()
+
+        ui.onNodeWithText("Mes siguiente", substring = true).performClick()
+        ui.onNodeWithText("Diciembre 2026").assertIsDisplayed()
+        ui.onNodeWithText("Internet Casa", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("Pendiente", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("Electricidad", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("Parcial · Faltan", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("Pagado").assertDoesNotExist()
+        ui.onNodeWithText("Agua").assertDoesNotExist()
     }
 }

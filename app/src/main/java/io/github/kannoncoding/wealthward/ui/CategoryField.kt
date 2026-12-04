@@ -29,6 +29,9 @@ internal fun Fields.category(
 ) {
  var expanded by remember(key, draft.scope) { mutableStateOf(false) }
  val pickerLabel = localized("Elegir categoría para {0}", label)
+ val typed = value(key, default).trim()
+ val exact = typed.takeIf { it.isNotEmpty() }?.let { name -> categories.firstOrNull { categoryKey(it.name) == categoryKey(name) } }
+ var accepted by remember(key, draft.scope) { mutableStateOf<String?>(null) }
  if (!required) text(key, label, default)
  Box {
   if (required) {
@@ -40,7 +43,7 @@ internal fun Fields.category(
       modifier = Modifier.semantics { contentDescription = pickerLabel },
      ) { Text("⌄") }
     },
-   ) { draft.set(key, it) }
+   ) { accepted = null; draft.set(key, it) }
   } else CompactRecordAction(pickerLabel, enabled = !busy) { expanded = true }
   DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
    categories.sortedBy { categoryKey(it.name) }.forEach { category ->
@@ -49,10 +52,21 @@ internal fun Fields.category(
      expanded = false
     })
    }
-   DropdownMenuItem(text = { Text(localized("Crear nueva categoría")) }, onClick = {
-    draft.set(key, "")
-    expanded = false
-   })
+   if (categories.isEmpty()) DropdownMenuItem(
+    text = { Text(localized("Todavía no hay categorías")) }, enabled = false, onClick = {},
+   )
+   if (typed.isNotEmpty() && exact == null) DropdownMenuItem(
+    text = { Text(localized("Crear «{0}»", typed)) },
+    onClick = { draft.set(key, typed); accepted = typed; expanded = false },
+   )
+  }
+ }
+ if (required && categories.isEmpty() && typed.isEmpty()) Text(localized("Todavía no hay categorías"))
+ if (required && typed.isNotEmpty() && accepted != typed && (exact == null || exact.name != typed)) {
+  CompactRecordAction(if (exact == null) localized("Crear «{0}»", typed) else localized("Usar «{0}»", exact.name), enabled = !busy) {
+   val selected = exact?.name ?: typed
+   draft.set(key, selected)
+   accepted = selected
   }
  }
 }

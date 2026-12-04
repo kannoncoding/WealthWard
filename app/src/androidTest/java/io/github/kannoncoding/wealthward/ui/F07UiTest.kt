@@ -177,9 +177,11 @@ class F07UiTest {
  @Test fun t09FundGoalWithoutChangingOwnMoneyAndReleaseFromOneAccount() {
   click("Añadir meta o apartado")
   click("Ahorrar para una meta")
-  text("Nombre de la meta", "Fondo de prueba")
+  text("Nombre", "Fondo de prueba")
   text("Monto objetivo", "90000")
-  text("Aporte mensual", "30000")
+  click("Aporte mensual · Opcional")
+  ui.onNodeWithContentDescription("Aporte mensual").performTextReplacement("30000")
+  ui.onNodeWithText("Guardar").performClick()
   save("Crear meta")
   assertEquals(0L, runBlocking { repo.snapshot(month) }.savings.single().fundedMinor)
   click("Agregar ahorro")

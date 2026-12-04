@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kannoncoding.wealthward.data.AppContainer
 import io.github.kannoncoding.wealthward.domain.*
@@ -132,9 +133,14 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   var backStack by rememberSaveable { mutableStateOf(arrayListOf<ArrayList<String>>()) }
+  var paymentFromSummary by rememberSaveable { mutableStateOf(false) }
+  var paymentIsIncome by rememberSaveable { mutableStateOf(false) }
   var summaryPaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+  var creditPurchaseId by rememberSaveable { mutableStateOf("") }
+  var purchasePaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+  var salaryScheduleReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
   val reviewSummaryPayment = screen == "f06pay" && backStack.lastOrNull()?.let { page ->
-   page[1] == "upcoming" || (page[0] == "0" && page[1].isEmpty())
+   page[1] in setOf("upcoming", "summaryPayments") || (page[0] == "0" && page[1].isEmpty())
   } == true
   var formMonth by rememberSaveable { mutableStateOf(currentMonth) }
   var occurrenceMonth by rememberSaveable(currentMonth) { mutableStateOf(currentMonth) }
@@ -183,7 +189,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   }
   var projectionDraft by rememberProjectionSettings(planningMonth)
   val projectionSettings = projectionDraft.copy(limits = projectionLimits)
-  val summary = selected == 0 && (screen.isEmpty() || screen == "upcoming")
+  val summary = (selected == 0 && (screen.isEmpty() || screen == "upcoming")) || screen in summaryDetailScreens
   val projection = if (ready && (summary || screen == "f08")) {
    loadProjection(container.repository.projections, if (summary) currentMonth else planningMonth,
     if (summary) projectionSettings.copy(cutoff = currentDay) else projectionSettings, listOf(ledgerSnapshot, planningEvent, commitmentEvent))
@@ -201,8 +207,9 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val drafts = remember(saved, draftScope) { Drafts(saved, draftPreferences).apply { this.scope = draftScope } }
   var confirmClear by remember(draftScope) { mutableStateOf(false) }
   var formRevision by remember(draftScope) { mutableIntStateOf(0) }
-  val hasDraftForm = screen.isNotEmpty() && accountHistoryTitle == null && !screen.startsWith("section") &&
-   !screen.startsWith("f10") && screen !in setOf("upcoming", "f08", "creditPurchaseReceipt", "summaryPaymentReceipt", "accountOrder", "accountOrderSaved")
+  val missingMovement = missingMovementProduct(screen, subject, snapshot, drafts).takeIf { ready }
+  val hasDraftForm = (screen !in summaryDetailScreens || screen == "summaryTargetEdit") && screen.isNotEmpty() && missingMovement == null && accountHistoryTitle == null && !screen.startsWith("section") &&
+   !screen.startsWith("f10") && screen !in setOf("upcoming", "f08", "creditPurchaseReceipt", "summaryPaymentReceipt", "salaryScheduleReceipt", "purchasePaymentSaved", "accountOrder", "accountOrderSaved")
   val errorFocus = remember { FocusRequester() }
   val exportMessages = remember { SnackbarHostState() }
   LaunchedEffect(container) { try { container.initialize(); ready = true } catch (e: Exception) { failure = localized("No se pudieron abrir los datos: {0}", e.message) } }
@@ -252,6 +259,15 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    formMonth = currentMonth
    failure = ""
    success = ""
+  }
+  fun showAccounts(cardId: String = "") {
+   open("sectionFinancialAccounts")
+   selected = 2
+   accountId = cardId
+   filter = ""
+  }
+  fun openSummaryRoute(action: String, id: String) {
+   if (action == "canonicalAccountDetail") showAccounts(id) else open(action, id)
   }
   val dueSalary = if (ready && screen.isEmpty()) {
    plan.occurrences.asSequence().filter {
@@ -343,7 +359,15 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     try {
      repository.execute(command)
      drafts.clear()
-     if (command is F05Command.CreateAccount && screen == "account" && subject == "credit-origin") {
+     if (command is F05Command.CreateAccount && screen == "account" && subject.startsWith("movement-origin:")) {
+      val field = subject.substringAfterLast(':')
+      previousPage()
+      if (screen == CARD_PAYMENT_OPTIONS && field == "destination") subject = command.id
+      else Drafts(saved, draftPreferences).apply {
+       this.scope = "$screen:${android.net.Uri.encode(subject)}"
+       set(field, command.id)
+      }
+     } else if (command is F05Command.CreateAccount && screen == "account" && subject == "credit-origin") {
       previousPage()
       Drafts(saved, draftPreferences).apply {
        this.scope = "credit:${android.net.Uri.encode(subject)}"
@@ -355,6 +379,9 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        this.scope = "f07contribute:${android.net.Uri.encode(subject)}:$formMonth"
        set("account", command.id)
       }
+     } else if (command is F05Command.ArchiveAccount && command.delete) {
+      previousPage()
+      success = localized("Cuenta eliminada. El historial se conserva.")
      } else if (command is F05Command.ReorderAccounts) {
       previousPage()
       val firstExpenseAccount = command.accountIds.firstOrNull { id ->
@@ -376,12 +403,24 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         null
        }
       }
+      creditPurchaseId = command.requestId
       creditPurchaseReceipt = CreditPurchaseReceipt(
        creditAccount.name, creditAccount.currency, kotlin.math.abs(command.amountMinor),
        linked?.displayName(), linked?.periodAndDueDate(), applied, linked?.paymentPendingMinor,
       )
       previousPage()
       open("creditPurchaseReceipt", creditAccount.id)
+     } else if (command is F05Command.Transfer && screen == "purchasePayment") {
+      val updated = repository.snapshot()
+      val card = updated.accounts.first { it.id == command.destinationId }
+      val origin = updated.accounts.first { it.id == command.sourceId }
+      val purchase = updated.operations.first { it.id == subject }
+      purchasePaymentReceipt = arrayListOf(
+       purchase.merchant, origin.name, plannedMoney(command.destinationMinor, card.currency),
+       ledgerAmount(BigDecimal.valueOf(card.balanceMinor, 2).negate().max(BigDecimal.ZERO), card.currency, accountBalance = true),
+      )
+      previousPage()
+      open("purchasePaymentSaved", card.id)
      } else {
       success = localized("Guardado. Los saldos están actualizados.")
       previousPage()
@@ -394,7 +433,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   }
   fun submitPlan(command: F06Command) {
    if(busy) return
-   val receipt = if (reviewSummaryPayment) {
+   val receipt = if (screen == "f06pay") {
     val occurrence = plan.occurrences.find { it.id == subject }
     val accountId = when (command) {
      is F06Command.Pay -> command.accountId
@@ -404,10 +443,23 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     val account = snapshot.accounts.find { it.id == accountId }
     if (occurrence != null && account != null) arrayListOf(
      occurrence.displayName(),
-     money((command as? F06Command.Pay)?.minor ?: occurrence.paymentPendingMinor, account.currency),
+     plannedMoney((command as? F06Command.Pay)?.minor ?: occurrence.paymentPendingMinor, occurrence.currency),
      account.name,
+     ledgerDate(when (command) {
+      is F06Command.Pay -> command.date
+      is F06Command.ConfirmPreviouslyDeducted -> command.date
+      else -> occurrence.dueDate
+     }),
+     (occurrence.nature == PlanNature.INCOME).toString(),
+     (command as? F06Command.Pay)?.let { payment ->
+      payment.rateCrcPerUsd?.let { rate ->
+       val exchange = ExpenseExchange(occurrence.currency,payment.minor,rate)
+       runCatching { plannedMoney(exchange.debitMinor(),account.currency) }.getOrNull()
+      }
+     }.orEmpty(),
     ) else null
    } else null
+   val fromSummary = reviewSummaryPayment
    busy = true; failure = ""
    scope.launch {
     try {
@@ -416,10 +468,24 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      drafts.clear()
      previousPage()
      if (receipt != null) {
-      if (screen == "upcoming") previousPage()
+      if (fromSummary && screen in setOf("upcoming", "summaryPayments")) previousPage()
+      paymentFromSummary = fromSummary
+      paymentIsIncome = receipt[4].toBoolean()
       summaryPaymentReceipt = receipt
       open("summaryPaymentReceipt")
-     } else success = localized("Guardado. Plan y movimientos actualizados.")
+     } else if (command is F06Command.SaveSalary) {
+      val salary = command.salary
+      val scheduled = loadedPlan?.occurrences.orEmpty().filter {
+       it.templateId == "salary" && it.salaryRevisionId == salary.id && it.paymentPendingMinor > 0L
+      }.minByOrNull { it.dueDate }
+      val effective = YearMonth.parse(salary.effectiveMonth)
+      val anchorMonth = maxOf(effective, salary.anchorDate?.let { YearMonth.parse(it.take(7)) } ?: effective)
+      val date = scheduled?.dueDate ?: PlanningMath.salaryDates(anchorMonth, salary).firstOrNull()?.toString()
+       ?: PlanningMath.salaryDates(anchorMonth.plusMonths(1), salary).firstOrNull()?.toString().orEmpty()
+      val account = snapshot.accounts.find { it.id == salary.accountId }
+      salaryScheduleReceipt = arrayListOf(ledgerDate(date), plannedMoney(salary.netMinor, salary.currency), scheduled?.id.orEmpty(), account?.name.orEmpty())
+      open("salaryScheduleReceipt")
+     } else success = localized(if (command is F06Command.SetReminders) "Preferencias guardadas" else "Guardado. Plan y movimientos actualizados.")
     }
     catch(e:Exception) { failure = userError(e) }
     finally { busy = false }
@@ -459,11 +525,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
    Box(Modifier.fillMaxSize().background(background).padding(padding), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-    if (cardPaymentActive) {
+    if (cardPaymentActive && missingMovement == null) {
      FullCardPaymentScreen(screen, subject, snapshot, commitmentPlan.statements, fullCardSource, fullCardDebt, busy, failure,
       ::back, ::open, returnToCard = {
        while (screen in cardPaymentScreens && screen != CARD_PAYMENT_OPTIONS) previousPage()
-      }, chooseSource = { from, amount ->
+      }, returnToAccounts = { showAccounts() }, chooseSource = { from, amount ->
        fullCardSource = from
        fullCardDebt = amount
        open(CARD_PAYMENT_PREVIEW, subject)
@@ -495,8 +561,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      val summaryHome = screen.isEmpty() && selected == 0
      val savingsSection = screen == "sectionFinancialSavings"
      val savingsProjects = screen == "sectionFinancialProjects"
-     if (screen.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      CompactRecordAction(localized(if (accountDetail) "← Todos los productos" else "Volver"), enabled = !busy) { back() }
+     val inlineSectionTitle = screen in setOf("sectionBills", "sectionBillsEdit", "sectionMonthPlan")
+     if (accountDetail || inlineSectionTitle) Row(verticalAlignment = Alignment.CenterVertically) {
+      IconButton(onClick = ::back, enabled = !busy) {
+       Icon(androidx.compose.ui.res.painterResource(io.github.kannoncoding.wealthward.R.drawable.ic_calculator_back),
+        contentDescription = localized("Volver"), tint = palette.ink)
+      }
+      Text(if (accountDetail) localized("Detalle de cuenta") else configurationTitle(screen),
+       style = if (inlineSectionTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+       fontSize = if (screen == "sectionBillsEdit") 18.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+       fontWeight = FontWeight.Bold)
+     } else if (screen.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+      CompactRecordAction(localized("Volver"), enabled = !busy) { back() }
       if (hasDraftForm) CompactRecordAction(localized("Limpiar datos"), enabled = !busy) { confirmClear = true }
      }
      if (confirmClear) AlertDialog(
@@ -505,17 +581,26 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       confirmButton = { TextButton(onClick = { drafts.clear(); formRevision++; failure = ""; confirmClear = false }) { Text(localized("Limpiar datos")) } },
       dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(localized("Cancelar")) } },
      )
-     if (!summaryHome && !accountDetail) Text(when {
+     if (!summaryHome && !accountDetail && !inlineSectionTitle) Text(when {
+      screen in summaryDetailScreens -> summaryDetailTitle(screen)
       accountHistoryTitle != null -> accountHistoryTitle
       screen == "sectionFinancialProjects" -> localized("Proyectos")
       screen.startsWith("section") -> configurationTitle(screen)
       screen.isEmpty() -> Tabs[selected.coerceAtMost(Tabs.lastIndex)]
       screen == "upcoming" -> localized("Próximamente")
-      screen == "summaryPaymentReceipt" -> localized("Pago registrado")
+      screen == "summaryPaymentReceipt" -> localized(if (paymentIsIncome) "Recepción registrada" else "Pago registrado")
       screen == "accountOrder" -> localized("Orden de cuentas")
       screen == "accountOrderSaved" -> localized("Cuentas")
-      screen == "f06pay" && reviewSummaryPayment -> plan.occurrences.find { it.id == subject }
-       ?.let { localized("Registrar pago de {0}", it.displayName()) } ?: localized("Registrar pago")
+      screen == "f06pay" -> plan.occurrences.find { it.id == subject }?.let {
+       if (it.nature == PlanNature.INCOME) localized("Registrar recepción") else localized("Registrar pago de {0}", it.displayName())
+      } ?: localized("Registrar pago")
+      screen == "salaryScheduleReceipt" -> localized("Salario programado")
+      screen == "purchasePayment" -> localized("Pagar esta compra")
+      screen == "purchasePaymentSaved" -> localized("Compra pagada")
+      screen == "fx" && subject == "CRC" -> localized("Conversión CRC / USD")
+      screen == "fx" && subject == "USD" -> localized("Conversión USD / CRC")
+      screen in cardPaymentScreens -> localized("Pagar tarjeta")
+      screen == "account" && subject.startsWith("movement-origin:card:") -> localized("Agregar tarjeta")
       screen == "f08" -> localized("Pronóstico de cierre")
       screen == "f10Backup" -> localized("Crear respaldo")
       screen == "f10Restore" -> localized("Restaurar desde respaldo")
@@ -542,8 +627,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      if (!summaryHome && commitmentError.isNotEmpty() && (screen.startsWith("f07") || savingsSection || savingsProjects || screen == "sectionDebt" || accountDetail || screen == "accountStatements")) {
       Text(commitmentError, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
      }
-     if (screen.isNotEmpty() && !accountSection && !savingsSection && !savingsProjects && accountHistoryTitle == null) key(formRevision) {
-      if (screen == "accountOrder") {
+     if (screen.isNotEmpty() && screen !in summaryDetailScreens && !accountSection && !savingsSection && !savingsProjects && accountHistoryTitle == null) key(formRevision) {
+      if (missingMovement != null) {
+       MissingMovementProductContent(missingMovement, drafts, busy, { open("account", missingMovement.route) }, ::back)
+      } else if (screen == "accountOrder") {
        AccountOrder(snapshot.accounts.filterNot { it.archived }, busy, isDark) { orderedIds ->
         submit(F05Command.ReorderAccounts(newId(), orderedIds))
        }
@@ -566,21 +653,62 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         open("accountOrder")
        }
       } else if (screen == "creditPurchaseReceipt") {
-       CreditPurchaseReceiptContent(creditPurchaseReceipt) {
-        val cardId = subject
+       val cardId = subject
+       val purchase = snapshot.operations.firstOrNull { it.id == creditPurchaseId }
+       CreditPurchaseReceiptContent(creditPurchaseReceipt, onNewPurchase = {
         previousPage()
         open("credit", cardId)
+       }, onPayPurchase = if (purchase != null && !purchase.voided && purchaseRemainder(purchase).signum() > 0) {
+        { open("purchasePayment", purchase.id) }
+       } else null)
+       Action(localized("Volver a la tarjeta")) { showAccounts(cardId) }
+       Action(localized("Volver a Cuentas")) { showAccounts() }
+      } else if (screen == "purchasePayment") {
+       val purchase = snapshot.operations.firstOrNull { it.id == subject }
+       PurchasePaymentReview(purchase, snapshot, drafts, busy, { failure = it }, ::submit,
+        createSource = { currency -> open("account", "movement-origin:cash:${currency.name}:source") },
+        leavePending = ::back,
+       )
+      } else if (screen == "purchasePaymentSaved") {
+       GoldClasp()
+       if (purchasePaymentReceipt.size == 4) {
+        val (purchase, origin, amount, remaining) = purchasePaymentReceipt
+        PlanFlowRow(purchase, localized("Pagada desde {0} · Deuda restante {1}", origin, remaining), amount)
        }
-      } else if (screen == "summaryPaymentReceipt") {
-       if (summaryPaymentReceipt.size == 3) {
-        val (name, amount, account) = summaryPaymentReceipt
-        Panel { Text(localized("Pagaste {0}", name), color = palette.green.text, style = MaterialTheme.typography.titleMedium) }
-        Panel {
-         Text(localized("Importe: {0}", amount))
-         Text(localized("Cuenta de pago: {0}", account))
+       Action(localized("Volver a la tarjeta"), accent = true) { showAccounts(subject) }
+       Action(localized("Volver a Cuentas")) { showAccounts() }
+      } else if (screen == "salaryScheduleReceipt") {
+       if (salaryScheduleReceipt.size >= 4) {
+        val (date, amount, occurrenceId, account) = salaryScheduleReceipt
+        var more by rememberSaveable(occurrenceId) { mutableStateOf(false) }
+        GoldClasp()
+        PlanFlowRow(localized("Fecha programada"), listOf(localized("{0} previstos", amount), account)
+         .filter(String::isNotBlank).joinToString(" · "), date)
+        Text(localized("El saldo se acreditará cuando registres la recepción."))
+        if (occurrenceId.isNotEmpty()) {
+         Action(localized("Registrar recepción"), accent = true) { open("f06pay", occurrenceId) }
+         Action(localized("Más opciones")) { more = !more }
+         if (more) {
+          Action(localized("Cambiar monto previsto")) { open("f06confirm", occurrenceId) }
+          Action(localized("Relacionar un movimiento existente")) { open("f06link", occurrenceId) }
+         }
         }
        }
-       Action(localized("Volver al resumen"), accent = true) { back() }
+       Action(localized("Volver")) { back() }
+      } else if (screen == "summaryPaymentReceipt") {
+       if (summaryPaymentReceipt.size >= 4) {
+        val (name, amount, account, date) = summaryPaymentReceipt
+        Panel { Text(localized(if (paymentIsIncome) "Recibiste {0}" else "Pagaste {0}", name), color = palette.green.text, style = MaterialTheme.typography.titleMedium) }
+        Panel {
+         Text(localized(if (paymentIsIncome) "Monto recibido: {0}" else "Monto pagado: {0}", amount))
+         Text(localized(if (paymentIsIncome) "Cuenta de recepción: {0}" else "Cuenta de pago: {0}", account))
+         Text(localized(if (paymentIsIncome) "Fecha de recepción: {0}" else "Fecha del pago: {0}", date))
+         summaryPaymentReceipt.getOrNull(5)?.takeIf { it.isNotBlank() }?.let {
+          Text(localized("Sale de la cuenta: {0}",it))
+         }
+        }
+       }
+       Action(localized(if (paymentFromSummary) "Volver al resumen" else "Volver"), accent = true) { back() }
       } else if (screen == "upcoming") {
        MonthlySummary(currentMonth, currentDay, snapshot, plan, commitmentPlan, projection.result, showAllPayments = true, open = ::open)
       } else if (screen == "sectionAppearance") {
@@ -597,10 +725,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         },
        )
        Action("Idioma / Language", menu = true) { open("sectionLanguage") }
+       Action(localized("Editar Categorías"), menu = true) { open("sectionCategories") }
       } else if (screen == "sectionLanguage") {
        LanguageSettings(context)
       } else if (screen.startsWith("section")) {
-       ConfigurationSection(screen, occurrenceMonth, { occurrenceMonth = it }, plan, commitmentPlan, snapshot, ::open)
+       ConfigurationSection(screen, occurrenceMonth, { occurrenceMonth = it }, plan, commitmentPlan, snapshot, ::open, back = ::back)
       } else if (screen == "f08") {
        ProjectionScreen(planningMonth, projection, projectionSettings, {
         val updated = it
@@ -619,18 +748,22 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        }, plan, commitmentPlan, snapshot, ::open, draft = drafts)
       } else if (screen.startsWith("f10")) {
        if (ready) F10Screen(screen, container.files, busy, { busy = it }, { failure = it }, { success = it })
-      } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() },reviewPayment = reviewSummaryPayment)
+      } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() })
       else if(screen.startsWith("f07")) {
        val formPlan = futureInstallment?.let { future ->
         commitmentPlan.copy(installments = commitmentPlan.installments.filterNot { it.id == future.id } + future)
        } ?: commitmentPlan
        F07Form(screen,subject,formMonth,formPlan,snapshot,drafts,busy,{ failure=it },::submitCommitment,{ back() },
         createSavingsAccount = { currency -> open("account", "saving-origin:${currency.name}") },
-        createDebtAccount = { currency -> open("account", "debt-origin:${currency.name}") })
+        createDebtAccount = { currency -> open("account", "debt-origin:${currency.name}") },
+        editSavingsGoal = ::submit, extraIncomes = plan.savingsIncomeSources, accountDetails = snapshot.accounts)
       }
-      else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) }, plan = plan, onCreateCard = { open("account", "credit-origin") })
+      else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) }, plan = plan, onCreateCard = { open("account", "credit-origin") }, reconciliationPreview = repository::previewReconciliation, onLinkPayment = ::submitPlan)
      } else when {
-      screen.isEmpty() && selected == 0 -> MonthlySummary(currentMonth,currentDay,snapshot,plan,commitmentPlan,projection.result,ready = ready, open = ::open)
+      screen in summaryDetailScreens -> MonthlySummary(currentMonth, currentDay, snapshot, plan, commitmentPlan,
+       projection.result, detail = screen, drafts = drafts, busy = busy,
+       submitPlan = ::submitPlan, onError = { failure = it }, back = ::back, open = ::open)
+      screen.isEmpty() && selected == 0 -> MonthlySummary(currentMonth,currentDay,snapshot,plan,commitmentPlan,projection.result,ready = ready, open = ::openSummaryRoute)
       screen.isEmpty() && selected == 1 -> {
        val month = YearMonth.parse(currentMonth).minusMonths(if (previousMovementMonth) 1L else 0L)
        val monthKey = month.toString()
@@ -699,6 +832,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        val monthlyBills = monthlyAccountBills(plan, currentMonth)
        if (accountDetail) {
         snapshot.accounts.find { it.id == accountId }?.let { account ->
+         var confirmDelete by rememberSaveable(account.id) { mutableStateOf(false) }
          val bills = monthlyBills[account.id].orEmpty()
          AccountCard(account, bills, detailed = true)
          AccountMonthActions { route -> open(route) }
@@ -720,7 +854,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
             add(CompactAction(localized("Gestionar reserva de esta cuenta"), localized("Reservas")) { open("reserve", account.id) })
            }
           }
+          add(CompactAction(localized("Eliminar cuenta"), localized("Eliminar cuenta"),
+           enabled = !busy, destructive = true) { confirmDelete = true })
          })
+         val linkedExpenses = plan.templates.groupBy { it.id }.values.map { it.maxBy { version -> version.version } }
+          .filter { !it.cancelled && it.suggestedAccountId == account.id && it.nature != PlanNature.INCOME }.map { it.name }
+         val linkedSavings = snapshot.funds.filter { !it.archived && it.preferredAccountId == account.id }.map { it.name }
+         if (confirmDelete) DeleteAccountDialog(account, linkedExpenses, linkedSavings, busy,
+          onDismiss = { confirmDelete = false }) {
+          confirmDelete = false
+          val request = F05Command.ArchiveAccount(newId(), account.id, delete = true)
+          submit(request)
+         }
          GoldClasp()
          AccountMonthlySavings(account, commitmentPlan, currentMonth)
          GoldClasp()
@@ -731,17 +876,19 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        } else {
         Action(localized("Crear cuenta"), accent = true) { open("account") }
         Action(localized("Importar cuentas")) { open("import") }
-        snapshot.accounts.forEachIndexed { index, account ->
+        snapshot.accounts.filterNot { it.deleted }.forEachIndexed { index, account ->
          if (index > 0) GoldClasp()
          AccountCard(account, monthlyBills[account.id].orEmpty()) { rememberPage(); accountId = account.id; filter = ""; success = "" }
         }
         Action(localized("Reordenar cuentas"), enabled = snapshot.accounts.count { !it.archived } > 1) { open("accountOrder") }
        }
       }
-      savingsSection -> if (ready) SavingsWorkspace(commitmentPlan, snapshot, ::open)
+      savingsSection -> if (ready) {
+       Action(localized("Meta Sobrante"), menu = true) { open("summaryTarget") }
+       SavingsWorkspace(commitmentPlan, snapshot, ::open)
+      }
       savingsProjects -> if (ready) SavingsProjects(commitmentPlan, snapshot, ::open)
       selected == 2 -> {
-       CalculatorEntry(currentMonth) { open("calculator") }
        FinanceMenu(::open)
       }
       else -> ConfigurationMenu(::open)
@@ -898,6 +1045,10 @@ private fun OperationDetail.historyTitle() =
     Text(localized("Destino {0} · {1}", target.name, operation.destinationMinor?.let { ledgerAmount(BigDecimal.valueOf(it, 2), target.currency) }.orEmpty()))
    } }
    if (operation.rate != null) Text(localized("Tasa registrada {0} · {1} · {2}", operation.rate, operation.rateSource.orEmpty(), ledgerDate(operation.rateDate ?: operation.date)))
+   operation.exchange?.let { exchange ->
+    Text(localized("Importe original: {0}", money(exchange.originalMinor,exchange.currency)))
+    Text(localized("Tipo de cambio manual · US$ 1 = ₡ {0}",exchange.rateCrcPerUsd))
+   }
    if (operation.previouslyDeducted && operation.type != "REVERSAL") Text(localized("Ya descontado de la cuenta"))
    if (operation.type == "CREDIT_PURCHASE" && !operation.previouslyDeducted) {
     val remainder = purchaseRemainder(operation)

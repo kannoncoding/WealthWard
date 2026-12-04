@@ -155,3 +155,9 @@
 !/app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png
 !/app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png
 !/app/src/main/res/drawable-xxhdpi/ic_ww_movement_*.png
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/DeleteAccountAction.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/ExpensePaymentReview.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/GuidedMovementProducts.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/PlanFlowRows.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/SavingGoalEditor.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/SummaryDetails.kt

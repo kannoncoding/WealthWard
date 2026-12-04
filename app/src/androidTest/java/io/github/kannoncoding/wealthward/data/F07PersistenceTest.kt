@@ -34,6 +34,80 @@ class F07PersistenceTest {
         } catch (_: DomainFailure) { }
     }
 
+    @Test fun deletingAnAccountPreservesItsHistoryAndPreventsNewPostings() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("old", 100_000)
+            val today = java.time.LocalDate.now(BusinessTime.zone).toString()
+            val expense = F05Command.Record("original", "old", "EXPENSE", 20_000, today, "Internet", "Services")
+            finance.workspace.execute(expense)
+            finance.workspace.execute(F05Command.ArchiveAccount("delete", "old", delete = true))
+            finance.restoreFixture(finance.exportFixture())
+            val snapshot = finance.workspace.snapshot()
+            val account = snapshot.accounts.single()
+            assertTrue(account.deleted && account.archived)
+            assertEquals(80_000L, account.balanceMinor)
+            assertEquals("original", snapshot.operations.single().id)
+            rejects { finance.workspace.execute(expense.copy(requestId = "new-expense")) }
+            rejects { finance.workspace.execute(F05Command.ArchiveAccount("restore", "old", archived = false)) }
+        }
+    }
+
+    @Test fun scheduledIncomeCreatesOneDepositAndReservesItsActualAmount() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("cash", 100_000)
+            val today = java.time.LocalDate.now(BusinessTime.zone)
+            val date = today.toString()
+            val month = date.take(7)
+            val income = ExtraIncomeVersion("extra", 1, "Programmed savings", date, date,
+                IncomeFrequency.MONTHLY, 50_000, Currency.CRC, "cash")
+            finance.planning.execute(F06Command.SaveExtraIncome("plan-extra", income))
+            val goal = SavingGoal("saving", "Emergency", "Savings", Currency.CRC,
+                200_000, null, 1, null, extraIncomeId = income.id)
+            finance.commitments.execute(F07Command.SaveGoal("save-goal", goal))
+            val expected = finance.planning.snapshot(month).occurrences.single()
+            assertEquals(0L, finance.commitments.snapshot(month).savings.single().fundedMinor)
+            val payment = F06Command.Pay("received", expected.id, "cash", 48_000, date, 50_000)
+            finance.planning.execute(payment)
+            finance.planning.execute(payment)
+            finance.restoreFixture(finance.exportFixture())
+            assertEquals(148_000L, finance.workspace.snapshot().accounts.single().balanceMinor)
+            assertEquals(1, finance.workspace.snapshot().operations.size)
+            val funded = finance.commitments.snapshot(month).savings.single()
+            assertEquals(48_000L, funded.fundedMinor)
+            assertEquals(income.id, funded.goal.extraIncomeId)
+            rejects { finance.workspace.execute(F05Command.ArchiveAccount("blocked", "cash", delete = true)) }
+            finance.workspace.execute(F05Command.Correct("correct-income", "received:ledger",
+                F05Command.Record("correct-income:replacement", "cash", "INCOME", 52_000, date, "Programmed savings", "Income"),
+                "Actual receipt"))
+            assertEquals(52_000L, finance.commitments.snapshot(month).savings.single().fundedMinor)
+            assertEquals(52_000L, finance.planning.snapshot(month).occurrences.single().paymentTotalMinor)
+            finance.workspace.execute(F05Command.Void("void-receipt", "correct-income:replacement", "Incorrect receipt"))
+            assertEquals(100_000L, finance.workspace.snapshot().accounts.single().balanceMinor)
+            assertEquals(0L, finance.commitments.snapshot(month).savings.single().fundedMinor)
+        }
+    }
+
+    @Test fun oneTimeIncomeCanBeAttachedToAnExistingGoal() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("cash", 100_000)
+            val date = java.time.LocalDate.now(BusinessTime.zone).toString()
+            val month = date.take(7)
+            finance.planning.execute(F06Command.ExtraordinaryIncome("plan-once", "once", "Bonus", month,
+                date, 50_000, Currency.CRC, "cash"))
+            val goal = SavingGoal("saving", "Emergency", "Savings", Currency.CRC, 200_000, null, 1, null)
+            finance.commitments.execute(F07Command.SaveGoal("save-goal", goal))
+            finance.workspace.execute(F05Command.EditFund("attach", savingPurpose(goal.id),
+                ReserveFundDetails(goal.name, "cash", goal.group, goal.targetMinor, null, 1,
+                    extraIncomeId = "extra:once")))
+            finance.planning.execute(F06Command.Pay("paid-once", "extra:once", "cash", 50_000, date))
+            assertEquals(150_000L, finance.workspace.snapshot().accounts.single().balanceMinor)
+            assertEquals(50_000L, finance.commitments.snapshot(month).savings.single().fundedMinor)
+        }
+    }
+
     @Test fun unspecifiedGoalPlanAndExplicitZeroRemainDistinctAfterRestore() = runBlocking {
         inDatabase { db ->
             val finance = FinanceRepository(db)

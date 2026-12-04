@@ -35,7 +35,7 @@ data class ReminderPreference(val enabled:Boolean=false, val daysBefore:Int=1, v
  val leads get() = listOfNotNull(daysBefore.takeIf { it >= 0 }) + additionalDays
 }
 data class BudgetComparison(val group:String, val nature:PlanNature, val currency:Currency, val budgetMinor:Long, val actualMinor:Long, val differenceMinor:Long, val consumptionMinor:Long=actualMinor)
-data class F06Snapshot(val plans:List<PeriodPlan> = emptyList(), val templates:List<RecurringTemplate> = emptyList(), val salaries:List<SalaryVersion> = emptyList(), val occurrences:List<PlannedOccurrence> = emptyList(), val comparisons:List<BudgetComparison> = emptyList(), val reminders:ReminderPreference=ReminderPreference(), val targetBaseMinor:Map<Currency,Long> = emptyMap(), val extraIncomes:List<ExtraIncomeVersion> = emptyList())
+data class F06Snapshot(val plans:List<PeriodPlan> = emptyList(), val templates:List<RecurringTemplate> = emptyList(), val salaries:List<SalaryVersion> = emptyList(), val occurrences:List<PlannedOccurrence> = emptyList(), val comparisons:List<BudgetComparison> = emptyList(), val reminders:ReminderPreference=ReminderPreference(), val targetBaseMinor:Map<Currency,Long> = emptyMap(), val extraIncomes:List<ExtraIncomeVersion> = emptyList(), val allocatedOperationIds:Set<String> = emptySet(), val savingsIncomeSources: List<ExtraIncomeVersion> = extraIncomes)
 sealed interface F06Command {
  val requestId:String
  data class SavePlan(override val requestId:String,val plan:PeriodPlan):F06Command
@@ -47,7 +47,7 @@ sealed interface F06Command {
  data class CopyPeriod(override val requestId:String,val sourceMonth:String,val targetMonth:String):F06Command
  data class ConfirmAmount(override val requestId:String,val occurrenceId:String,val minor:Long):F06Command
  data class ConfirmPreviouslyDeducted(override val requestId:String,val occurrenceId:String,val accountId:String,val date:String):F06Command
- data class Pay(override val requestId:String,val occurrenceId:String,val accountId:String,val minor:Long,val date:String,val closingPendingMinor:Long?=null):F06Command
+ data class Pay(override val requestId:String,val occurrenceId:String,val accountId:String,val minor:Long,val date:String,val closingPendingMinor:Long?=null,val rateCrcPerUsd:String?=null):F06Command
  data class LinkPayment(override val requestId:String,val occurrenceId:String,val operationId:String):F06Command
  data class ExtraordinaryIncome(override val requestId:String,val id:String,val name:String,val month:String,val dueDate:String,val expectedMinor:Long,val currency:Currency,val accountId:String?=null, val reason:String="", val scheduleDay:Int?=null):F06Command
  data class FundAnnual(override val requestId:String,val occurrenceId:String,val accountId:String,val minor:Long):F06Command

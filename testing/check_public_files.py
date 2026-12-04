@@ -10,6 +10,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = set("""
+app/src/main/java/io/github/kannoncoding/wealthward/ui/DeleteAccountAction.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/ExpensePaymentReview.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/GuidedMovementProducts.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/PlanFlowRows.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/SavingGoalEditor.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/SummaryDetails.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountOrder.kt
 app/src/main/res/drawable-xxhdpi/ic_account_order_drag_dark.png
 app/src/main/res/drawable-xxhdpi/ic_account_order_drag_light.png

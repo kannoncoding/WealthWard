@@ -39,10 +39,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-internal data class CompactAction(val label: String, val shortLabel: String, val enabled: Boolean = true, val onClick: () -> Unit)
+internal data class CompactAction(
+    val label: String,
+    val shortLabel: String,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 internal fun recordAction(title: String, subject: String, enabled: Boolean = true, onClick: () -> Unit): CompactAction =
-    CompactAction("$title · $subject", title, enabled, onClick)
+    CompactAction("$title · $subject", title, enabled, onClick = onClick)
 
 @Composable
 internal fun MovementActions(open: (String, String) -> Unit) {
@@ -55,7 +61,8 @@ internal fun MovementActions(open: (String, String) -> Unit) {
         MovementAction(localized("Pagar tarjeta"), R.drawable.ic_ww_movement_pagar_tarjeta, CARD_PAYMENT_OPTIONS, localized("Pagar tarjeta de crédito")),
         MovementAction(localized("Transferir"), R.drawable.ic_ww_movement_transferir, "transfer", localized("Transferencia entre cuentas")),
         MovementAction(localized("Retirar efectivo"), R.drawable.ic_ww_movement_retirar_efectivo, "withdraw"),
-        MovementAction(localized("Conversión CRC / USD"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
+        MovementAction(localized("Conversión CRC / USD"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx", subject = "CRC"),
+        MovementAction(localized("Conversión USD / CRC"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx", subject = "USD"),
         MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp * spacing)) {
@@ -66,7 +73,7 @@ internal fun MovementActions(open: (String, String) -> Unit) {
                     val layout = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                     val surface = if (primary) layout.panelShape(Turquoise, radius = 11) else layout.actionSurface(radius = 11)
                     Row(
-                        surface.clickable(role = Role.Button) { open(action.route, "") }
+                        surface.clickable(role = Role.Button) { open(action.route, action.subject) }
                             .semantics { contentDescription = action.accessibilityLabel }
                             .padding(horizontal = 10.dp * spacing, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp * spacing),
@@ -84,10 +91,11 @@ internal fun MovementActions(open: (String, String) -> Unit) {
     }
 }
 
-private data class MovementAction(val label: String, val icon: Int, val route: String, val accessibilityLabel: String = label)
+private data class MovementAction(val label: String, val icon: Int, val route: String, val accessibilityLabel: String = label, val subject: String = "")
 @Composable
 internal fun AccountActions(actions: List<CompactAction>) {
-    ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.ink, Int.MAX_VALUE)
+    ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.ink, Int.MAX_VALUE,
+        radius = 11, fontSize = 13.sp)
 }
 
 @Composable
@@ -134,8 +142,11 @@ private fun ActionGridRows(
     gap: androidx.compose.ui.unit.Dp,
     textColor: androidx.compose.ui.graphics.Color,
     maxLines: Int,
+    radius: Int = 10,
+    fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
 ) {
     val spacing = LocalUiSize.current.spacingScale
+    val destructiveColor = LocalPalette.current.red.text
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         actions.chunked(columns).forEach { row ->
             Row(
@@ -143,9 +154,10 @@ private fun ActionGridRows(
                 horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
                 row.forEach { action ->
+                    val color = if (action.destructive) destructiveColor else textColor
                     Box(
                         Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
-                            .actionSurface()
+                            .actionSurface(radius = radius)
                             .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
                             .semantics { contentDescription = action.label }
                             .padding(horizontal = 4.dp, vertical = 6.dp * spacing),
@@ -154,7 +166,8 @@ private fun ActionGridRows(
                         Text(
                             action.shortLabel,
                             modifier = Modifier.clearAndSetSemantics { },
-                            color = if (action.enabled) textColor else textColor.copy(alpha = 0.45f),
+                            color = if (action.enabled) color else color.copy(alpha = 0.45f),
+                            fontSize = fontSize,
                             style = MaterialTheme.typography.labelMedium,
                             textAlign = TextAlign.Center,
                             maxLines = maxLines,

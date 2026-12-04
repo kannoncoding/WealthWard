@@ -152,7 +152,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  }
 }
 
-@Composable internal fun F05Form(action: String, subject: String, snapshot: F05Snapshot, draft: Drafts, busy: Boolean, onError: (String) -> Unit, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: suspend (List<ImportRow>) -> List<ImportIssue>, plan: F06Snapshot = F06Snapshot(), onCreateCard: (() -> Unit)? = null) {
+@Composable internal fun F05Form(action: String, subject: String, snapshot: F05Snapshot, draft: Drafts, busy: Boolean, onError: (String) -> Unit, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: suspend (List<ImportRow>) -> List<ImportIssue>, plan: F06Snapshot = F06Snapshot(), onCreateCard: (() -> Unit)? = null, reconciliationPreview: (suspend (F05Command.Reconcile) -> ReconciliationDetail)? = null, onLinkPayment: ((F06Command.LinkPayment) -> Unit)? = null) {
  val f = Fields(draft, busy)
  if (action == "credit" && snapshot.accounts.none { !it.archived && it.kind == "LIABILITY" } && onCreateCard != null) {
   f.text("merchant", localized("Descripción"))
@@ -175,6 +175,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  val operation = snapshot.operations.find { it.id == subject }
  val selectedFund = snapshot.funds.find { it.id == subject && !it.archived }
  var pendingExpense by remember(action, subject) { mutableStateOf<Pair<F05Command, List<ReserveUsePreview>>?>(null) }
+ var expenseForReview by remember(action, subject) { mutableStateOf<F05Command.Record?>(null) }
  val basicExpense = action == "expense"
  var triedBasicSave by remember(action, subject) { mutableStateOf(false) }
  val primaryAccount = action == "account" && (subject == "summary-first-account" ||
@@ -184,7 +185,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
   "expense", "expenseFund", "income", "credit", "correct" -> RecordFormFields(action, subject, snapshot, f, plan, triedBasicSave)
   "void", "refund", "correctTransfer", "transfer", "withdraw", "fx", "payment", "moveReserve" -> TransferFormFields(action, subject, snapshot, f)
   "apartMoney", "reserve", "release", "redistribute" -> ReserveFormFields(action, subject, snapshot, f)
-  "deleteReconciliation", "reconcile", "editReconciliation", "resolve", "hold", "confirmHold", "releaseHold" -> ReconciliationFormFields(action, subject, snapshot, f, onSubmit, onCancel)
+  "deleteReconciliation", "reconcile", "editReconciliation", "resolve", "hold", "confirmHold", "releaseHold" -> ReconciliationFormFields(action, subject, snapshot, f, onSubmit, onCancel, reconciliationPreview)
   "import" -> {
    ImportForm(snapshot, draft, busy, onError, onSubmit, preview)
    F05Submission()
@@ -192,6 +193,19 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
   else -> F05Submission()
  }
  val command = submission.command
+ fun submitExpense(value: F05Command, expense: F05Command.Record?) {
+  if (expense != null && expense.confirmedReserveUses.isNotEmpty()) {
+   val account = snapshot.accounts.first { it.id == expense.accountId }
+   val original = operation?.takeIf { value is F05Command.Correct }
+   val uses = expense.confirmedReserveUses.mapNotNull { use ->
+    val previous = original.reserveRestored(account.id, use.purposeId)
+    val additional = expense.splits.reserveTotal(use.purposeId) - previous
+    val name = selectedFund?.name ?: account.reserves.find { it.purposeId == use.purposeId }?.name.orEmpty()
+    ReserveUsePreview(name, use.balanceMinor - previous, additional).takeIf { additional > 0L }
+   }
+   pendingExpense = value to uses
+  } else onSubmit(value)
+ }
  if (command != null) Button(onClick = {
   if (basicExpense) {
    triedBasicSave = true
@@ -204,17 +218,9 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
     is F05Command.Correct -> value.replacement
     else -> null
    }
-   if (expense != null && expense.confirmedReserveUses.isNotEmpty()) {
-    val account = snapshot.accounts.first { it.id == expense.accountId }
-    val original = operation?.takeIf { value is F05Command.Correct }
-    val uses = expense.confirmedReserveUses.mapNotNull { use ->
-     val previous = original.reserveRestored(account.id, use.purposeId)
-     val additional = expense.splits.reserveTotal(use.purposeId) - previous
-     val name = selectedFund?.name ?: account.reserves.find { it.purposeId == use.purposeId }?.name.orEmpty()
-     ReserveUsePreview(name, use.balanceMinor - previous, additional).takeIf { additional > 0L }
-    }
-    pendingExpense = value to uses
-   } else onSubmit(value)
+   val matches = (value as? F05Command.Record)?.takeIf { basicExpense && !it.previouslyDeducted }?.let { expenseMatches(it,snapshot,plan) }
+   if (matches!=null && (matches.movement!=null || matches.occurrences.isNotEmpty())) expenseForReview = value as F05Command.Record
+   else submitExpense(value,expense)
   } catch (e: Exception) { onError(userError(e)) }
  }, enabled = !busy && submission.enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
   colors = if (basicExpense || action == "credit" || primaryAccount) ButtonDefaults.buttonColors(
@@ -226,6 +232,41 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
   val account = snapshot.accounts.first { it.id == expense.accountId }
   ReserveUseDialog(account, uses, dismiss = { pendingExpense = null },
    confirm = { pendingExpense = null; onSubmit(value) })
+ }
+ expenseForReview?.let { expense ->
+  val matches = expenseMatches(expense,snapshot,plan)
+  val account = snapshot.accounts.firstOrNull { it.id==expense.accountId }
+  val movement = matches.movement
+  val occurrences = matches.occurrences
+  val different = {
+   expenseForReview = null
+   submitExpense(expense,expense)
+  }
+  val dismiss = { expenseForReview = null }
+  if (movement!=null && account!=null) {
+   val bill = if (onLinkPayment!=null) occurrences.firstOrNull {
+    matchingPayments(snapshot,plan,it).any { candidate -> candidate.id==movement.id }
+   } else null
+   val currency = movement.exchange?.currency ?: account.currency
+   val options = bill?.let { matchingPayments(snapshot,plan,it,account.id,movement.paymentMinor(),expense.date) }.orEmpty()
+   PaymentChoiceDialog(localized("¿Ya registraste este pago en WealthWard?"),
+    movement.id to paymentOption(movement,snapshot,currency),
+    options.filter { it.id!=movement.id }.map { it.id to paymentOption(it,snapshot,currency) },
+    localized(if (bill!=null) "Vincular movimiento a {0}" else "Usar movimiento existente",bill?.displayName().orEmpty()),
+    localized("Registrar un gasto distinto"),dismiss,onSelect = { id ->
+     expenseForReview = null
+     if (bill!=null) onLinkPayment?.invoke(F06Command.LinkPayment(draft.request(),bill.id,id)) else onCancel()
+    },onDifferent = different)
+  } else if (occurrences.isNotEmpty()) {
+   val options = occurrences.map { it.id to "${it.displayName()} · ${it.dueDate} · ${money(it.paymentPendingMinor,it.currency)}" }
+   PaymentChoiceDialog(localized("¿Este gasto paga una factura?"),options.first(),options.drop(1),
+    localized("Guardar y vincular factura"),localized("Registrar un gasto distinto"),dismiss,
+    onSelect = { id ->
+     expenseForReview = null
+     val linked = expense.copy(linkedOccurrenceId = id, linkedOccurrenceMinor = expense.exchange?.originalMinor ?: kotlin.math.abs(expense.amountMinor))
+     submitExpense(linked,linked)
+    },onDifferent = different)
+  }
  }
  if (submission.showCancel) Action(localized("Cancelar"), !busy, onClick = onCancel)
 }
@@ -250,13 +291,15 @@ private fun AccountFormFields(action: String, subject: String, snapshot: F05Snap
  var saveLabel = localized("Guardar")
  when (action) {
   "account" -> {
-   val linkedCurrency = subject.substringAfter(':', "").takeIf {
+   val movementAccount = subject.takeIf { it.startsWith("movement-origin:") }?.split(':')
+   val guidedCard = movementAccount?.getOrNull(1) == "card"
+   val linkedCurrency = (movementAccount?.getOrNull(2) ?: subject.substringAfter(':', "").takeIf {
     subject.startsWith("saving-origin:") || subject.startsWith("debt-origin:")
-   }?.let { name -> Currency.entries.find { it.name == name } }
+   })?.let { name -> Currency.entries.find { it.name == name } }
    val simpleAccount = firstSummaryAccount || linkedCurrency != null
    f.text("name", localized("Nombre de la cuenta"))
    val type = when {
-    subject == "credit-origin" -> "LIABILITY"
+    subject == "credit-origin" || guidedCard -> "LIABILITY"
     linkedCurrency != null -> "CASH"
     else -> f.choice("kind", localized("Tipo"),
      accountTypeChoices().filterNot { firstSummaryAccount && it.first == "LIABILITY" })
@@ -443,10 +486,17 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     required = basicExpense, error = accountError.takeIf { triedBasicSave })
    val current = active.find { it.id == account }
    val advanced = !basicExpense || f.value("showExpenseOptions", "false") == "true"
-   val amountDefault = operation?.let { decimal(it.amountMinor) }.orEmpty()
+   val amountDefault = operation?.let { decimal(it.exchange?.originalMinor ?: it.amountMinor) }.orEmpty()
    val dateDefault = operation?.date ?: today()
    val merchantDefault = operation?.merchant.orEmpty()
    val categoryDefault = operation?.category.orEmpty()
+   val originalCurrency = if (type=="EXPENSE" && f.value("alreadyDeducted")!="true" && action!="expenseFund" && current!=null) {
+    val choices = listOf("" to localized("Moneda de la cuenta")) + Currency.entries.map { it.name to it.name }
+    val currency = f.choice("expenseCurrency",localized("Moneda del gasto"),choices,operation?.exchange?.currency?.name.orEmpty())
+    Currency.entries.firstOrNull { it.name == currency } ?: current.currency
+   } else current?.currency
+   val crossCurrency = current!=null && originalCurrency!=null && current.currency!=originalCurrency
+   val rateDefault = operation?.exchange?.rateCrcPerUsd.orEmpty()
    if (basicExpense) {
     val amountError = runCatching {
      f.amount(default = amountDefault, allowZero = f.value("alreadyDeducted") == "true", signed = true)
@@ -455,8 +505,8 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     val categoryError = if (f.value("category", categoryDefault).isBlank()) localized("Seleccioná una categoría para guardar.") else null
     val dateError = runCatching { f.date(default = dateDefault) }.exceptionOrNull()?.message
     basicExpenseValid = listOf(accountError, amountError, merchantError, categoryError, dateError).all { it == null }
-    val currencyPrefix: (@Composable () -> Unit)? = current?.let { selected ->
-     { Text(if (selected.currency == Currency.CRC) "₡" else "US$") }
+    val currencyPrefix: (@Composable () -> Unit)? = originalCurrency?.let { currency ->
+     { Text(if (currency == Currency.CRC) "₡" else "US$") }
     }
     f.text("amount", localized("Monto/Importe"), amountDefault, numeric = true, signed = true,
      required = true, error = amountError.takeIf { triedBasicSave }, prefix = currencyPrefix)
@@ -465,7 +515,9 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     f.calendar("date", localized("Fecha"), dateDefault, required = true, error = dateError.takeIf { triedBasicSave })
     Action(localized("Más opciones"), !busy) { draft.set("showExpenseOptions", (!advanced).toString()) }
    }
-   val alreadyDeducted = type != "INCOME" && action != "expenseFund" && f.check("alreadyDeducted", localized("Este pago ya se había descontado de la cuenta seleccionada"), operation?.previouslyDeducted == true, visible = advanced)
+   val alreadyDeducted = type != "INCOME" && action != "expenseFund" && f.check("alreadyDeducted", localized("El banco ya lo descontó"), operation?.previouslyDeducted == true, visible = advanced)
+   if (crossCurrency && current!=null && originalCurrency!=null)
+    ExpenseRateFields(f,originalCurrency,current.currency,runCatching { kotlin.math.abs(f.amount(default = amountDefault,signed = true)) }.getOrNull(),rateDefault)
    if (advanced && alreadyDeducted) Text(localized("Se registrará el gasto sin volver a cambiar el saldo."))
    val funding = if (type == "CREDIT_PURCHASE" && !alreadyDeducted) f.choice("fundingAccount", localized("Origen previsto del pago (opcional)"), listOf("" to localized("Sin origen confirmado")) + cash.filter { it.currency == current?.currency }.map { it.id to "${it.name} · ${it.currency}" }, operation?.fundingAccountId.orEmpty()) else ""
    val fundingPurpose = if (type == "CREDIT_PURCHASE" && funding.isNotBlank()) f.choice("fundingPurpose", localized("Propósito previsto (no se consume al comprar)"), listOf("" to localized("Sin reserva prevista")) + cash.find { it.id == funding }?.reserves.orEmpty().map { it.purposeId to it.name }, operation?.fundingPurposeId.orEmpty()) else ""
@@ -477,7 +529,10 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     f.category("category", localized("Categoría"), snapshot.categories, categoryDefault)
    }
    if (advanced) f.text("notes", localized("Notas (opcional)"), operation?.notes.orEmpty(), lines = 2)
-   val count = f.value("splitCount", operation?.splits?.size?.toString() ?: "0").toIntOrNull() ?: 0
+   val editableSplits = operation?.splits.orEmpty().map { split ->
+    if (operation?.scheduledSavingGoalId == null) split else split.copy(purposeId = null)
+   }.let { splits -> if (operation?.scheduledSavingGoalId != null && splits.size == 1) emptyList() else splits }
+   val count = f.value("splitCount", editableSplits.size.toString()).toIntOrNull() ?: 0
    val fundedBalances = current?.reserves.orEmpty().filter { it.minor > 0L }
    val wholePurpose = when {
     action == "expenseFund" -> selectedFund?.purposeId
@@ -486,10 +541,10 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     else -> null
    }
    if (action == "expenseFund") Text(selectedFund?.name.orEmpty())
-   if (advanced) Text(localized("Desglose por categoría · suma exacta al Monto/Importe"), style = MaterialTheme.typography.titleMedium)
+   if (advanced) Text(localized(if (crossCurrency) "Desglose por categoría · suma exacta al débito en la moneda de la cuenta" else "Desglose por categoría · suma exacta al Monto/Importe"), style = MaterialTheme.typography.titleMedium)
    val splitPurposes = mutableListOf<String?>()
    repeat(count) { index ->
-    val initial = operation?.splits?.getOrNull(index)
+    val initial = editableSplits.getOrNull(index)
     if (advanced) {
      f.category("splitCategory$index", localized("Categoría del desglose {0}", index + 1), snapshot.categories, initial?.category.orEmpty())
      f.text("splitAmount$index", localized("Monto/Importe del desglose {0}", index + 1), initial?.let { decimal(it.minor) }.orEmpty(), true, signed = true)
@@ -499,7 +554,7 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
       (if (type == "EXPENSE" && action != "correct") fundedBalances else current?.reserves.orEmpty()).map { it.purposeId to it.name }, initial?.purposeId.orEmpty(), visible = advanced).ifBlank { null } else null
     splitPurposes.add(purpose)
     if (advanced) Action(localized("Quitar desglose {0}", index + 1), !busy) {
-     for (j in index until count - 1) listOf("splitCategory", "splitAmount", "splitPurpose").forEach { key -> draft.set("$key$j", f.value("$key${j + 1}", operation?.splits?.getOrNull(j + 1)?.let { next -> when (key) { "splitCategory" -> next.category; "splitAmount" -> decimal(next.minor); else -> next.purposeId.orEmpty() } }.orEmpty())) }
+     for (j in index until count - 1) listOf("splitCategory", "splitAmount", "splitPurpose").forEach { key -> draft.set("$key$j", f.value("$key${j + 1}", editableSplits.getOrNull(j + 1)?.let { next -> when (key) { "splitCategory" -> next.category; "splitAmount" -> decimal(next.minor); else -> next.purposeId.orEmpty() } }.orEmpty())) }
      draft.set("splitCount", (count - 1).toString())
     }
    }
@@ -507,7 +562,7 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
    if (advanced && count > 0) {
     val total = runCatching {
      (0 until count).fold(0L) { sum, index ->
-      val initial = operation?.splits?.getOrNull(index)?.let { decimal(it.minor) }.orEmpty()
+      val initial = editableSplits.getOrNull(index)?.let { decimal(it.minor) }.orEmpty()
       Math.addExact(sum, kotlin.math.abs(f.amount("splitAmount$index", localized("desglose"), initial, signed = true)))
      }
     }.getOrNull()
@@ -525,11 +580,13 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
    } else null
    command = {
     require(account.isNotBlank()) { localized("Selecciona una cuenta elegible.") }
-    val amount = f.amount(default = operation?.let { decimal(it.amountMinor) }.orEmpty(), allowZero = alreadyDeducted, signed = true)
-    require(amount != Long.MIN_VALUE && (amount != 0L || alreadyDeducted)) { localized("Ingresa un importe distinto de cero.") }
+    val entered = f.amount(default = amountDefault, allowZero = alreadyDeducted, signed = true)
+    require(entered != Long.MIN_VALUE && (entered != 0L || alreadyDeducted)) { localized("Ingresa un importe distinto de cero.") }
+    val exchange = if (crossCurrency && originalCurrency!=null) ExpenseExchange(originalCurrency,kotlin.math.abs(entered),f.value("expenseRate",rateDefault)) else null
+    val amount = exchange?.validDebit() ?: entered
     val category = f.required("category", localized("categoría"), operation?.category.orEmpty())
     val splits = if (count == 0 && wholePurpose != null) listOf(ExpenseSplit(category, kotlin.math.abs(amount), wholePurpose))
-     else (0 until count).map { i -> val initial = operation?.splits?.getOrNull(i); ExpenseSplit(f.required("splitCategory$i", localized("categoría del desglose"), initial?.category.orEmpty()), f.amount("splitAmount$i", localized("desglose"), initial?.let { decimal(it.minor) }.orEmpty(), signed = true), splitPurposes[i]) }
+     else (0 until count).map { i -> val initial = editableSplits.getOrNull(i); ExpenseSplit(f.required("splitCategory$i", localized("categoría del desglose"), initial?.category.orEmpty()), f.amount("splitAmount$i", localized("desglose"), initial?.let { decimal(it.minor) }.orEmpty(), signed = true), splitPurposes[i]) }
     if (splits.isNotEmpty()) require(splits.fold(0L) { sum, split -> Math.addExact(sum, kotlin.math.abs(split.minor)) } == kotlin.math.abs(amount)) { localized("La suma del desglose debe coincidir exactamente con el Monto/Importe.") }
     val original = operation?.takeIf { action == "correct" }
     val purposes = splits.mapNotNull { it.purposeId }.distinct()
@@ -542,7 +599,7 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
      ConfirmedReserveUse(purpose, balance)
     } else emptyList()
     val request = F05Command.Record(if (action == "correct") draft.request() + ":replacement" else draft.request(), account, type, amount, f.date(default = operation?.date ?: today()), f.required("merchant", localized("comercio u origen"), operation?.merchant.orEmpty()), category, f.value("notes", operation?.notes.orEmpty()), splits, operation?.bookedDate?.takeIf { it != operation.date }, funding.ifBlank { null }, fundingPurpose.ifBlank { null }, previouslyDeducted = alreadyDeducted, confirmedReserveUses = confirmed,
-     linkedOccurrenceId = recurringLink?.occurrenceId, linkedOccurrenceMinor = recurringLink?.appliedMinor)
+     linkedOccurrenceId = recurringLink?.occurrenceId, linkedOccurrenceMinor = recurringLink?.appliedMinor, exchange = exchange)
     if (action == "correct") F05Command.Correct(draft.request(), subject, request, f.required("reason", localized("motivo"))) else request
    }
   }
@@ -611,7 +668,9 @@ private fun TransferFormFields(action: String, subject: String, snapshot: F05Sna
   }
   "transfer", "withdraw", "fx", "payment", "moveReserve" -> {
    val cardToPay = selectedAccount?.takeIf { action == "payment" && it.kind == "LIABILITY" && !it.archived }
+   val fxOrigin = fxDirectionSource(subject).takeIf { action == "fx" }
    val sources = when {
+    fxOrigin != null -> cash.filter { it.currency == fxOrigin }
     cardToPay != null -> cash.filter { it.currency == cardToPay.currency }
     action == "payment" -> cash.filter { account -> credit.any { it.currency == account.currency } }
     action == "moveReserve" && selectedFund != null -> cash.filter { account ->
@@ -754,7 +813,7 @@ private fun ReserveFormFields(action: String, subject: String, snapshot: F05Snap
 }
 
 @Composable
-private fun ReconciliationFormFields(action: String, subject: String, snapshot: F05Snapshot, f: Fields, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit): F05Submission {
+private fun ReconciliationFormFields(action: String, subject: String, snapshot: F05Snapshot, f: Fields, onSubmit: (F05Command) -> Unit, onCancel: () -> Unit, preview: (suspend (F05Command.Reconcile) -> ReconciliationDetail)?): F05Submission {
  val draft = f.draft
  val busy = f.busy
  val active = snapshot.accounts.filter { !it.archived }
@@ -781,20 +840,67 @@ private fun ReconciliationFormFields(action: String, subject: String, snapshot: 
    val initialAmount = previous?.let { decimal(it.observedMinor) }.orEmpty()
    Text("${account?.name} · ${account?.currency}")
    f.calendar("date", localized("Fecha de corte"), initialDate)
-   val balanceType = f.choice("balanceType", localized("Tipo de saldo observado"), listOf("BOOKED" to localized("Saldo contabilizado"), "AVAILABLE" to localized("Disponible")), previous?.balanceType.orEmpty())
-   f.text("observed", localized("Saldo observado (puede ser negativo)"), initialAmount, numeric = true, signed = true)
-   val known = f.check("holdsKnown", localized("Revisé todas las retenciones al corte; sus importes son conocidos"), previous?.balanceType == "AVAILABLE" && previous.status in setOf("MATCHED", "DIFFERENCE"))
-   if (!known && balanceType == "AVAILABLE") Text(localized("Comparación provisional: las retenciones desconocidas impiden cerrar una conciliación definitiva."))
-   val cut = f.value("date", initialDate)
-   val reviewed = snapshot.operations.filter { !it.voided && (it.accountId == accountId || it.destinationId == accountId) && (it.bookedDate ?: it.date) <= cut }
-   Text(localized("Marcar movimientos revisados"), style = MaterialTheme.typography.titleMedium)
-   val ids = reviewed.filter { f.check("review-${it.id}", "${it.date} · ${it.merchant.ifBlank { it.type }} · ${decimal(it.amountMinor)}", previous?.reviewedIds?.contains(it.id) == true) }.map { it.id }
-   Text(localized("La comparación no cambia saldos. Un ajuste posterior requiere motivo y confirmación explícita."))
-   command = {
-    val values = F05Command.Reconcile(draft.request(), accountId, f.date(default = initialDate), balanceType, f.amount("observed", localized("saldo observado"), initialAmount, signed = true, allowZero = true), ids, known)
-    if (previous == null) values else F05Command.EditReconciliation(values.requestId, previous.id, values)
+   val balanceType = f.choice("balanceType", localized("Base de saldo"), listOf("BOOKED" to localized("Contable"), "AVAILABLE" to localized("Disponible")), previous?.balanceType ?: "BOOKED")
+   f.text("observed", localized("Saldo en el banco"), initialAmount, numeric = true, signed = true)
+   val cut = runCatching { f.date(default = initialDate) }.getOrNull()
+   val observed = runCatching { f.amount("observed",localized("saldo en el banco"),initialAmount,allowZero = true,signed = true) }.getOrNull()
+   val values = if (account!=null && cut!=null && observed!=null && balanceType.isNotBlank())
+    F05Command.Reconcile("",accountId,cut,balanceType,observed,emptyList(),
+     holdsKnown = balanceType == "BOOKED" || previous?.let {
+      it.balanceType == "AVAILABLE" && it.cutDate == cut && it.status in setOf("MATCHED", "DIFFERENCE")
+     } == true) else null
+   val fetched by produceState<Pair<F05Command.Reconcile,Result<ReconciliationDetail>>?>(null,values,snapshot,preview) {
+    value = if (values!=null && preview!=null) values to runCatching { preview(values) } else null
    }
-   saveLabel = localized("Comparar sin modificar saldo")
+   val result = fetched?.takeIf { it.first==values }?.second
+   val comparison = result?.getOrNull()
+   var confirmation by remember(accountId) { mutableStateOf<Pair<F05Command.Reconcile,ReconciliationDetail>?>(null) }
+   var expanded by remember(accountId) { mutableStateOf(false) }
+   fun save(input: F05Command.Reconcile) {
+    val saving = input.copy(requestId = draft.request())
+    onSubmit(if (previous==null) saving else F05Command.EditReconciliation(saving.requestId,previous.id,saving))
+   }
+   if (comparison!=null && account!=null) {
+    PlanFlowRow(localized("Saldo en WealthWard"),value = plannedMoney(comparison.recordedMinor,account.currency))
+    PlanFlowRow(localized("Diferencia"),value = plannedMoney(comparison.differenceMinor,account.currency))
+   }
+   (result?.exceptionOrNull() as? Exception)?.let { Text(userError(it)) }
+   val ready = values!=null && comparison!=null && !busy
+   if (comparison?.status == "PROVISIONAL") Text(localized("Usá el saldo contabilizado para aplicar un ajuste."))
+   Action(localized("Comparar y ajustar saldo"), ready && comparison?.status != "PROVISIONAL", accent = true) {
+    if (values!=null && comparison!=null) confirmation = values to comparison
+   }
+   Action(localized("Comparar sin modificar saldo"), ready) { values?.let(::save) }
+   Action(localized(if (expanded) "Ocultar movimientos al corte" else "Ver movimientos al corte"), !busy) { expanded = !expanded }
+   if (expanded && cut!=null && account!=null) snapshot.operations.filter {
+    !it.voided && !it.previouslyDeducted && it.type!="REVERSAL" &&
+     (it.accountId==accountId || it.destinationId==accountId) && (it.bookedDate ?: it.date)<=cut
+   }.sortedByDescending { it.bookedDate ?: it.date }.forEach {
+    val minor = when {
+     it.destinationId==accountId -> it.destinationMinor ?: it.amountMinor
+     it.type in setOf("EXPENSE","CREDIT_PURCHASE","TRANSFER","FX_TRANSFER","CREDIT_PAYMENT","FX_CREDIT_PAYMENT","DEBT_PAYMENT") -> -kotlin.math.abs(it.amountMinor)
+     else -> it.amountMinor
+    }
+    PlanFlowRow(it.merchant.ifBlank { it.type },detail = ledgerDate(it.bookedDate ?: it.date),value = plannedMoney(minor,account.currency))
+   }
+   confirmation?.let { (input, checked) ->
+    if (account!=null) AlertDialog(
+     onDismissRequest = { confirmation = null },
+     title = { Text(localized("Confirmar conciliación")) },
+     text = {
+      Column {
+       Text(localized("Diferencia: {0}",plannedMoney(checked.differenceMinor,account.currency)))
+       Text(localized("Saldo al corte después de conciliar: {0}",plannedMoney(checked.observedMinor,account.currency)))
+      }
+     },
+     dismissButton = { TextButton(onClick = { confirmation = null }) { Text(localized("Volver")) } },
+     confirmButton = { TextButton(enabled = !busy, onClick = {
+      confirmation = null
+      save(input.copy(adjustFromRecordedMinor = checked.recordedMinor))
+     }) { Text(localized(if (checked.differenceMinor==0L) "Cerrar conciliación" else "Aplicar ajuste")) } },
+    )
+   }
+   return F05Submission()
   }
   "resolve" -> {
    val reconciliation = snapshot.reconciliations.find { it.id == subject }

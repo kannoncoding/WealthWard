@@ -12,6 +12,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,11 +51,6 @@ private val ivory = Color(0xFFF5EFE6)
 private val charcoal = Color(0xFF151515)
 private val accent = Color(0xFF13B9B7)
 private val teal = Color(0xFF007D79)
-
-@Composable
-internal fun NextPeriodEntry(open: () -> Unit) {
-    AdvanceButton(localized("Adelantar mes financiero"), Modifier.fillMaxWidth(), action = open)
-}
 
 @Composable
 internal fun NextPeriodScreen(
@@ -125,7 +123,7 @@ internal fun NextPeriodScreen(
         val title = when(page) {
             "obligations", "receipt" -> fullNext
             "confirm" -> localized("Registrar pago anticipado")
-            else -> localized("Adelantar mes financiero")
+            else -> localized("Preparar el próximo mes")
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AdvanceButton("‹", Modifier.width(40.dp), contentDescription = localized("Volver"), enabled = !busy, action = ::back)
@@ -188,8 +186,20 @@ internal fun NextPeriodScreen(
                     AdvanceText(localized("Esta obligación ya no tiene un pago pendiente."), 14, 19, color = muted)
                     return@Column
                 }
-                val eligible = ledger.accounts.filter { !it.archived && it.currency == bill.currency && it.kind in setOf("CASH", "LIABILITY") }
+                val eligible = ledger.accounts.filter { !it.archived && (it.kind == "CASH" || it.kind == "LIABILITY" && it.currency == bill.currency) }
                 val account = eligible.firstOrNull { it.id == accountId }
+                var showExistingPayment by remember(bill.id, accountId) { mutableStateOf(false) }
+                val candidates = remember(ledger, plan, bill, accountId, today) {
+                    matchingPayments(ledger, plan, bill, accountId, date = today.toString())
+                }
+                val suggested = candidates.firstOrNull {
+                    likelyPayment(it, bill, today.toString(), bill.paymentPendingMinor)
+                }
+                val crossCurrency = account != null && account.currency != bill.currency
+                var rate by rememberSaveable(bill.id, accountId) { mutableStateOf("") }
+                val debit = if (crossCurrency) runCatching {
+                    ExpenseExchange(bill.currency, bill.paymentPendingMinor, rate).debitMinor()
+                }.getOrNull()?.takeIf { it > 0 } else null
                 var accountMenu by remember { mutableStateOf(false) }
                 Spacer(Modifier.height(35.dp))
                 Column(Modifier.fillMaxWidth().heightIn(min = 227.dp).advancePanel(16, ivory)
@@ -218,12 +228,19 @@ internal fun NextPeriodScreen(
                     Spacer(Modifier.height(21.dp))
                     AdvanceText(advanceMoney(bill.paymentPendingMinor, bill.currency), 23, 31, FontWeight.Bold, charcoal)
                 }
+                if (crossCurrency) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(value = rate, onValueChange = { rate = it }, singleLine = true,
+                        label = { Text(localized("Tipo de cambio manual")) }, prefix = { Text("US$ 1 = ₡ ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(), enabled = !busy)
+                    debit?.let { AdvanceText(localized("Débito en la cuenta · {0}", advanceMoney(it, account!!.currency)), 14, 20) }
+                }
                 Spacer(Modifier.height(21.dp))
-                AdvanceButton(localized("Confirmar pago anticipado"), Modifier.fillMaxWidth(), primary = true,
-                    enabled = !busy && account != null) {
-                    val source = account ?: return@AdvanceButton
+                fun postNewPayment() {
+                    val source = account ?: return
                     runAction {
-                        planning.payPreparedBill(UUID.randomUUID().toString(), bill.id, source.id, bill.paymentPendingMinor, today)
+                        planning.payPreparedBill(UUID.randomUUID().toString(), bill.id, source.id, bill.paymentPendingMinor, today, rate.takeIf { crossCurrency })
                         paidName = bill.name
                         paidAmount = bill.paymentPendingMinor
                         paidCurrency = bill.currency.name
@@ -231,6 +248,30 @@ internal fun NextPeriodScreen(
                         page = "receipt"
                     }
                 }
+                AdvanceButton(localized("Confirmar pago anticipado"), Modifier.fillMaxWidth(), primary = true,
+                    enabled = !busy && account != null && (!crossCurrency || debit != null)) {
+                    if (suggested == null) postNewPayment() else showExistingPayment = true
+                }
+                if (showExistingPayment && suggested != null) PaymentChoiceDialog(
+                    title = localized("¿Ya registraste este pago?"),
+                    suggested = suggested.id to paymentOption(suggested, ledger, bill.currency),
+                    alternatives = candidates.filterNot { it.id == suggested.id }
+                        .map { it.id to paymentOption(it, ledger, bill.currency) },
+                    confirmLabel = localized("Vincular movimiento"),
+                    differentLabel = localized("Registrar un pago distinto"),
+                    dismiss = { showExistingPayment = false },
+                    onSelect = { operationId ->
+                        showExistingPayment = false
+                        runAction {
+                            planning.execute(F06Command.LinkPayment(UUID.randomUUID().toString(), bill.id, operationId))
+                            page = "obligations"
+                        }
+                    },
+                    onDifferent = {
+                        showExistingPayment = false
+                        postNewPayment()
+                    },
+                )
                 Spacer(Modifier.height(10.dp))
                 AdvanceButton(localized("Cancelar"), Modifier.fillMaxWidth(), enabled = !busy) { back() }
             }

@@ -181,7 +181,7 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
  plan.savings.forEach { status ->
   val goal = status.goal
   val fund = funds.find { it.id == savingPurpose(goal.id) } ?: return@forEach
-  val actions = reserveFundActions(fund, ledger, open) +
+  val actions = reserveFundActions(fund, ledger, open, editGoalId = goal.id) +
    recordAction(localized("Registrar aporte externo"), goal.name) { open("f07external", goal.id) }
   SavingsRecord(
    name = goal.name, summary = localized("Ahorrado · {0} de {1}", money(status.fundedMinor, goal.currency), money(goal.targetMinor, goal.currency)),
@@ -299,7 +299,9 @@ private fun SavingsAction(label: String, filled: Boolean = false, action: () -> 
 
 private fun StringBuilder.appendFundAccounts(fund: ReserveFund, ledger: F05Snapshot) {
  fund.preferredAccountId?.let { id ->
-  ledger.accounts.find { it.id == id }?.let { appendLine(localized("Cuenta asociada · {0}", it.name)) }
+  ledger.accounts.find { it.id == id }?.let {
+   appendLine(if (it.deleted) localized("Esta cuenta fue eliminada.") else localized("Cuenta asociada · {0}", it.name))
+  }
  }
  fund.balances.forEach { reserve ->
   ledger.accounts.find { it.id == reserve.accountId }?.let {
@@ -310,7 +312,9 @@ private fun StringBuilder.appendFundAccounts(fund: ReserveFund, ledger: F05Snaps
  if (fund.balances.any { it.minor != 0L }) append(localized("Libera el saldo reservado antes de eliminar."))
 }
 
-private fun reserveFundActions(fund: ReserveFund, ledger: F05Snapshot, open: (String, String) -> Unit): List<CompactAction> {
+private fun reserveFundActions(
+ fund: ReserveFund, ledger: F05Snapshot, open: (String, String) -> Unit, editGoalId: String? = null,
+): List<CompactAction> {
  val goalId = fund.purposeId.takeIf { it.startsWith("saving-goal:") }?.removePrefix("saving-goal:")
  val canAllocate = ledger.funds.any { it.id == fund.purposeId && !it.archived }
  val hasMoney = fund.balances.any { it.minor > 0 }
@@ -338,7 +342,15 @@ private fun reserveFundActions(fund: ReserveFund, ledger: F05Snapshot, open: (St
    }
    add(recordAction(localized("Registrar gasto"), fund.name) { open("expenseFund", fund.id) })
   }
-  add(recordAction(localized("Editar"), fund.name) { open("editFund", fund.id) })
+  if (fund.preferredAccountId == null || ledger.accounts.none { !it.archived && it.id == fund.preferredAccountId }) {
+   add(recordAction(localized("Vincular cuenta"), fund.name) { open("editFund", fund.id) })
+  }
+  if (editGoalId != null) {
+   add(recordAction(localized("Editar meta"), fund.name) { open("f07editGoal", editGoalId) })
+   if (ledger.accounts.any { !it.archived && it.id == fund.preferredAccountId }) {
+    add(recordAction(localized("Cambiar cuenta vinculada"), fund.name) { open("editFund", fund.id) })
+   }
+  } else add(recordAction(localized("Editar"), fund.name) { open("editFund", fund.id) })
   add(recordAction(localized("Eliminar"), fund.name, enabled = !hasMoney) { open("deleteFund", fund.id) })
  }
 }

@@ -222,7 +222,7 @@ internal data class CreditPurchaseReceipt(
 }
 
 @Composable
-internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNewPurchase: () -> Unit) {
+internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNewPurchase: () -> Unit, onPayPurchase: (() -> Unit)? = null) {
  if (receipt != null) {
   receipt.appliedMinor?.let { applied ->
    Panel {
@@ -243,6 +243,7 @@ internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNew
   }
  }
  Text(localized("La cuenta bancaria se debita al pagar la tarjeta."), style = MaterialTheme.typography.bodyMedium)
+ if (onPayPurchase != null) Action(localized("Pagar esta compra"), accent = true, onClick = onPayPurchase)
  Button(
   onClick = onNewPurchase,
   colors = ButtonDefaults.buttonColors(

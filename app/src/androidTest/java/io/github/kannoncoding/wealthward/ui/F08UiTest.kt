@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performTextClearance
 import io.github.kannoncoding.wealthward.data.ProjectionLimits
 import io.github.kannoncoding.wealthward.domain.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
@@ -105,15 +108,47 @@ class F08UiTest {
    }
   }
   ui.onNodeWithText("Saldo total").assertIsDisplayed()
-  ui.onNodeWithText("* sobrante después de pagos").assertIsDisplayed()
-  ui.onAllNodesWithText("₡600")[0].assertIsDisplayed()
+  ui.onNodeWithText("Sobrante después de pagos y ahorros", substring = true).assertIsDisplayed()
+  ui.onAllNodesWithText("₡\u00a0600")[0].assertIsDisplayed()
   ui.onNodeWithText("Saldo en cuentas").assertIsDisplayed()
   ui.onNodeWithText("₡\u00a0800").assertIsDisplayed()
-  ui.onNodeWithText("Próximamente").performScrollTo().performClick()
+  ui.onNodeWithText("Cuenta de apoyo").performScrollTo().performClick()
+  val upcoming = ui.onNodeWithText("Próximamente")
+  upcoming.performScrollTo().performClick()
   ui.onNodeWithText("Factura de prueba").performScrollTo().performClick()
-  ui.runOnIdle { assertEquals(listOf("upcoming" to "", "f06pay" to occurrence.id), destinations) }
-  ui.onNodeWithContentDescription("Ahorros · Sin datos suficientes").performScrollTo().assertIsDisplayed()
+  ui.runOnIdle {
+   assertEquals(listOf("canonicalAccountDetail" to "other", "upcoming" to "", "f06pay" to occurrence.id), destinations)
+  }
+  val orderedRows = listOf("Próximamente", "Pagos al Día", "Ahorros", "Meta Sobrante")
+  val rowTops = orderedRows.map { ui.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+  assertTrue(rowTops.zipWithNext().all { (above, below) -> above < below })
+  ui.onNodeWithText("Sin ahorros").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Ahorros").performScrollTo().performClick()
+  ui.runOnIdle { assertEquals("summarySavings" to "", destinations.last()) }
   ui.onNodeWithText("Pronóstico de cierre").assertDoesNotExist()
+ }
+
+ @Test fun paymentIndicatorDistinguishesNoRecordsFromPaidOnly() {
+  val plan = mutableStateOf(F06Snapshot())
+  val ledger = F05Snapshot(accounts = listOf(
+   AccountDetail("bills", "bills", "Facturas", crc, "CASH", null, false, 10000, 0, 10000, 0, emptyList(), null),
+  ))
+  ui.setContent {
+   WealthTheme(false) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+     MonthlySummary("2026-10", due, ledger, plan.value, F07Snapshot(), null) { _, _ -> }
+    }
+   }
+  }
+  ui.onNodeWithText("No hay pagos registrados").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithContentDescription("Objetivo cumplido", useUnmergedTree = true).assertDoesNotExist()
+  ui.runOnIdle {
+   plan.value = F06Snapshot(occurrences = listOf(
+    occurrence.copy(paidMinor = 20_000, pendingMinor = 0, paymentPendingMinor = 0),
+   ))
+  }
+  ui.onNodeWithText("Al día").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithContentDescription("Objetivo cumplido", useUnmergedTree = true).assertIsDisplayed()
  }
 
  private fun show(updateSettings: (ProjectionSettings) -> Unit = {}) {

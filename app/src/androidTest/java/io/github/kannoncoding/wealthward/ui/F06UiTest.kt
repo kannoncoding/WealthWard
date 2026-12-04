@@ -85,6 +85,10 @@ class F06UiTest {
  @After fun cleanup() { db.close() }
  private fun text(label:String,value:String) { ui.onNodeWithContentDescription(label).performScrollTo().performTextReplacement(value) }
  private fun click(label:String) { ui.onNodeWithText(label).performScrollTo().performClick() }
+ private fun reviewPay() {
+  click(localized("Revisar pago"))
+  ui.onNode(hasText(localized("Confirmar pago")) and hasClickAction()).performClick()
+ }
  private fun open(next:String,id:String="") { ui.runOnIdle { action.value=next; subject.value=id; status.value="" }; ui.waitForIdle() }
  private fun saved() {
   try { ui.waitUntil(10000) { status.value=="Guardado" } }
@@ -97,47 +101,72 @@ class F06UiTest {
   repo.execute(F06Command.SaveTemplate("template",RecurringTemplate("bill",1,"Servicio de prueba","Hogar",PlanNature.FIXED,100000,Currency.CRC,"2027-02",day=day,suggestedAccountId="a",purposeId=purpose,reason="Alta")))
   repo.execute(F06Command.OpenPeriod("open","2027-02"))
  }
+ @Test fun existingBillMovementRanksAboveUnrelatedIdenticalDebit() {
+  seedTemplate()
+  val occurrence = snapshot().occurrences.single()
+  val date = LocalDate.now(BusinessTime.zone).toString()
+  val funds = runBlocking {
+   ledger.execute(F05Command.Record("coffee","a","EXPENSE",100_000L,date,"Café","Comida"))
+   ledger.execute(F05Command.Record("bill-movement","a","EXPENSE",100_000L,date,occurrence.name,"Hogar"))
+   ledger.snapshot()
+  }
+  ui.runOnIdle { cash.value = funds }
+  refresh()
+  open("f06pay",occurrence.id)
+  click(localized("Revisar pago"))
+  ui.onNodeWithText(localized("¿Ya registraste este pago en WealthWard?")).assertExists()
+  ui.onNode(hasText(occurrence.name,substring = true) and hasAnyAncestor(isDialog())).assertExists()
+  assertEquals(100_000L,snapshot().occurrences.single().paymentPendingMinor)
+  ui.onNodeWithText(localized("Vincular movimiento")).performClick()
+  saved()
+  assertEquals(listOf("bill-movement"),snapshot().occurrences.single().paymentIds)
+  assertEquals(funds.operations,runBlocking { ledger.snapshot() }.operations)
+ }
  @Test fun adjustmentReasonDefaultsAndCustomDraftArePreserved() {
   val label = "Motivo de este ajuste"
+  click("Más opciones")
   val initial = ui.onNodeWithContentDescription(label)
   initial.performScrollTo().assertTextContains("configuración inicial")
-  text("Salario neto", "2000")
-  click("Guardar"); saved()
+  text("Monto previsto", "2000")
+  click("Guardar programación"); saved()
   assertEquals("configuración inicial", snapshot().salaries.single().reason)
 
   open("f06salary")
+  click("Más opciones")
   val date = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/uuuu", java.util.Locale.ROOT))
   ui.onNodeWithContentDescription(label).performScrollTo().assertTextContains("ajuste $date")
   text(label, "Ajuste personalizado")
   click("Cancelar")
   open("f06salary")
+  click("Más opciones")
   ui.onNodeWithContentDescription(label).performScrollTo().assertTextContains("Ajuste personalizado")
-  click("Guardar"); saved()
+  click("Guardar programación"); saved()
   assertTrue(snapshot().salaries.any { it.reason == "Ajuste personalizado" })
  }
 
  @Test fun weeklySalarySavesTheSelectedWeekday() {
+  click("Más opciones")
   ui.onNodeWithContentDescription("Frecuencia").performScrollTo().performClick()
   ui.onNodeWithText("Semanal").performClick()
   ui.selectCalendarDate("Fecha de referencia", "2027-02-01")
   ui.onNodeWithContentDescription("Día de pago").performScrollTo().performClick()
-  ui.onNodeWithText("Viernes").performClick()
-  text("Salario neto","2000")
+  ui.onNode(hasText("Viernes") and hasAnyAncestor(isPopup())).performClick()
+  text("Monto previsto","2000")
   text("Motivo de este ajuste","Alta de prueba")
-  click("Guardar"); saved()
+  click("Guardar programación"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("open-weekly","2027-02")) }
   assertEquals("2027-02-05", snapshot().salaries.single().anchorDate)
   assertEquals(listOf("2027-02-05","2027-02-12","2027-02-19","2027-02-26"), snapshot().occurrences.map { it.dueDate }.sorted())
   assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
  }
  @Test fun t05SalaryExpectationRequiresRealReceiptAndClosesAtActualAmount() {
-  text("Salario neto","2000"); text("Motivo de este ajuste","Alta de prueba"); click("Guardar"); saved()
+  text("Monto previsto","2000"); click("Más opciones"); text("Motivo de este ajuste","Alta de prueba"); click("Guardar programación"); saved()
   assertTrue(runBlocking { ledger.snapshot() }.operations.isEmpty())
   runBlocking { repo.execute(F06Command.OpenPeriod("open","2027-02")) }; refresh()
   val occurrence=snapshot().occurrences.single()
   assertEquals("2027-02-26",occurrence.dueDate)
   open("f06pay",occurrence.id)
-  text("Monto/Importe real recibido o pagado","1500"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-26"); click("Guardar"); saved()
+  text("Monto recibido","1500"); ui.selectCalendarDate("Fecha de recepción","2027-02-26"); click("Revisar recepción"); ui.onNode(hasText("Confirmar recepción") and hasClickAction()).performClick(); saved()
   assertEquals(150000L,snapshot().occurrences.single().paidMinor)
   assertEquals(0L,snapshot().occurrences.single().pendingMinor)
   assertEquals(200000L,snapshot().occurrences.single().expectedMinor)
@@ -147,9 +176,9 @@ class F06UiTest {
  @Test fun t06ConfirmActualThenPayPartAndRestWithoutDuplicateExpense() {
   seedTemplate(); refresh(); val id=snapshot().occurrences.single().id
   open("f06confirm",id); text("Monto/Importe real total","1200"); click("Guardar"); saved()
-  open("f06pay",id); click("Registrar abono parcial"); text("Monto/Importe real recibido o pagado","400"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
+  open("f06pay",id); click("Registrar abono parcial"); text("Monto pagado","400"); ui.selectCalendarDate("Fecha del pago","2027-02-28"); reviewPay(); saved()
   assertEquals(80000L,snapshot().occurrences.single().pendingMinor)
-  open("f06pay",id); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
+  open("f06pay",id); ui.selectCalendarDate("Fecha del pago","2027-02-28"); reviewPay(); saved()
   assertEquals(0L,snapshot().occurrences.single().pendingMinor)
   assertEquals(2,runBlocking { ledger.snapshot() }.operations.size)
  }
@@ -161,10 +190,10 @@ class F06UiTest {
   try {
    ui.runOnIdle { AppLanguage.select(context, AppLanguage.ENGLISH) }
    open("f06pay", first.id)
-   ui.onNodeWithText("The amount paid settles this bill.").assertExists()
-   text(localized("Monto/Importe real recibido o pagado"), "800")
-   ui.selectCalendarDate(localized("Fecha real del movimiento"), "2027-02-28")
-   click(localized("Guardar")); saved()
+   ui.onNodeWithContentDescription("Amount paid").assertExists()
+   text(localized("Monto pagado"), "800")
+   ui.selectCalendarDate(localized("Fecha del pago"), "2027-02-28")
+   reviewPay(); saved()
    val settled = snapshot().occurrences.single()
    assertEquals(100000L, settled.expectedMinor)
    assertEquals(listOf(80000L), settled.confirmedAmounts)
@@ -181,12 +210,12 @@ class F06UiTest {
   seedTemplate(); refresh()
   val item = snapshot().occurrences.single()
   open("f06pay",item.id)
-  text("Monto/Importe real recibido o pagado","0")
-  click("Guardar")
+  text("Monto pagado","0")
+  click("Revisar pago")
   assertEquals(item.pendingMinor,snapshot().occurrences.single().pendingMinor)
-  click("Este pago ya se había descontado de la cuenta seleccionada")
-  ui.onNodeWithText("Monto/Importe a descontar: 0.", substring = true).assertExists()
-  click("Guardar"); saved()
+  click("El banco ya lo descontó")
+  ui.onNodeWithText("Se marcará como pagado sin cambiar el saldo.").assertExists()
+  reviewPay(); saved()
   val paid = snapshot().occurrences.single()
   assertEquals(0L,paid.pendingMinor)
   assertTrue(paid.previouslyDeducted)
@@ -200,7 +229,7 @@ class F06UiTest {
   text("Nombre *","Cuota de prueba"); text("Monto *","1000"); ui.onNodeWithContentDescription("Día de cobro").performScrollTo().performClick(); ui.onNodeWithText("31").performScrollTo().performClick(); click("Guardar"); saved()
   runBlocking { repeat(3) { repo.execute(F06Command.OpenPeriod("open-$it","2027-02")) } }; refresh()
   val item=snapshot().occurrences.single(); assertEquals("2027-02-28",item.dueDate)
-  open("f06pay",item.id); click("Registrar abono parcial"); text("Monto/Importe real recibido o pagado","100"); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
+  open("f06pay",item.id); click("Registrar abono parcial"); text("Monto pagado","100"); ui.selectCalendarDate("Fecha del pago","2027-02-28"); reviewPay(); saved()
   open("f06template",item.templateId); click("Más opciones"); click("Vigente desde"); ui.onNodeWithText("mar", ignoreCase = true).performClick(); text("Monto *","2000"); text("Motivo de este ajuste","Revisión futura")
   click("Ocultar opciones"); click("Guardar cambios"); saved()
   runBlocking { repo.execute(F06Command.OpenPeriod("march","2027-03")) }
@@ -220,7 +249,7 @@ class F06UiTest {
   open("release"); text("Monto/Importe a liberar","1000"); click("Guardar"); saved()
   assertEquals(100000L,snapshot().occurrences.single().pendingMinor)
   assertEquals(0L,runBlocking { ledger.snapshot() }.accounts.single().reservedMinor)
-  open("f06pay",id); ui.selectCalendarDate("Fecha real del movimiento","2027-02-28"); click("Guardar"); saved()
+  open("f06pay",id); ui.selectCalendarDate("Fecha del pago","2027-02-28"); reviewPay(); saved()
   assertEquals(0L,snapshot().occurrences.single().pendingMinor)
   assertEquals(1,runBlocking { ledger.snapshot() }.operations.size)
   assertEquals(49900000L,runBlocking { ledger.snapshot() }.accounts.single().balanceMinor)

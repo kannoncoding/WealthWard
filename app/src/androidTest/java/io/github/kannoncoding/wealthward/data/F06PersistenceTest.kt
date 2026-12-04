@@ -18,6 +18,71 @@ class F06PersistenceTest {
  private fun bill(id:String="bill",minor:Long=2500000,month:String="2027-01",frequency:Recurrence=Recurrence.MONTHLY)=RecurringTemplate(id,1,"Service $id","Essentials",PlanNature.FIXED,minor,Currency.CRC,month,frequency,31,suggestedAccountId="cash")
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Expected invalid command") } catch (_:DomainFailure) {} }
 
+ @Test fun convertedExpensesKeepOriginalObligationAndOneDebitPerPayment(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash(id = "cash")
+   repo.workspace.cash(amount = 30_000L,id = "usd",currency = Currency.USD)
+   val month = "2027-01"
+   val date = "$month-03"
+   repo.planning.execute(F06Command.SaveTemplate("usd-bill",bill("usd-bill",2_500L,month).copy(
+    currency = Currency.USD,suggestedAccountId = "usd",nature = PlanNature.SUBSCRIPTION)))
+   repo.planning.execute(F06Command.SaveTemplate("crc-bill",bill("crc-bill",255_000L,month)))
+   repo.planning.execute(F06Command.OpenPeriod("open",month))
+   suspend fun occurrence(id: String) = repo.planning.snapshot(month).occurrences.first { it.templateId==id }
+
+   val usdBill = occurrence("usd-bill")
+   val payment = F06Command.Pay("partial",usdBill.id,"cash",1_000L,date,rateCrcPerUsd = "510")
+   repo.planning.execute(payment)
+   repo.planning.execute(payment)
+   assertEquals(1_500L,occurrence("usd-bill").paymentPendingMinor)
+   assertEquals(1_000L,occurrence("usd-bill").cashPaidMinor)
+   val debit = repo.workspace.snapshot().operations.single()
+   assertEquals(510_000L,debit.amountMinor)
+   assertEquals(ExpenseExchange(Currency.USD,1_000L,"510"),debit.exchange)
+
+   val crcBill = occurrence("crc-bill")
+   val cost = ExpenseExchange(Currency.CRC,255_000L,"510")
+   val expense = F05Command.Record("expense","usd","EXPENSE",500L,date,crcBill.name,"Essentials",exchange = cost)
+   repo.workspace.execute(expense)
+   val link = F06Command.LinkPayment("link",crcBill.id,expense.requestId)
+   repo.planning.execute(link)
+   repo.planning.execute(link)
+   assertEquals(0L,occurrence("crc-bill").paymentPendingMinor)
+   assertEquals(2,repo.workspace.snapshot().operations.size)
+   assertEquals(29_500L,repo.workspace.snapshot().accounts.first { it.id=="usd" }.balanceMinor)
+   repo.workspace.execute(F05Command.Refund("refund",debit.id,255_000L,"$month-04","Partial refund"))
+   assertEquals(2_000L,occurrence("usd-bill").paymentPendingMinor)
+   val snapshot = repo.workspace.snapshot()
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(snapshot,repo.workspace.snapshot())
+   assertEquals(2_000L,occurrence("usd-bill").paymentPendingMinor)
+   assertEquals(0L,occurrence("crc-bill").paymentPendingMinor)
+  } finally { db.close() }
+ }
+
+ @Test fun recordingCashExpenseCanLinkAndIdenticalLaterPaymentRemainsPossible(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   repo.workspace.cash()
+   val month = "2027-01"
+   repo.planning.execute(F06Command.SaveTemplate("scenario",bill(minor = 3_000L,month = month)))
+   repo.planning.execute(F06Command.OpenPeriod("open",month))
+   val occurrence = repo.planning.snapshot(month).occurrences.single()
+   val expense = F05Command.Record("expense","cash","EXPENSE",3_000L,"$month-04",occurrence.name,"Essentials",
+    linkedOccurrenceId = occurrence.id,linkedOccurrenceMinor = 3_000L)
+   repo.workspace.execute(expense)
+   repo.workspace.execute(expense)
+   assertEquals(0L,repo.planning.snapshot(month).occurrences.single().paymentPendingMinor)
+   assertEquals(1,repo.workspace.snapshot().operations.size)
+   repo.workspace.execute(expense.copy(requestId = "distinct",linkedOccurrenceId = null,linkedOccurrenceMinor = null))
+   assertEquals(2,repo.workspace.snapshot().operations.size)
+   assertEquals(49_994_000L,repo.workspace.snapshot().accounts.single().balanceMinor)
+  } finally { db.close() }
+ }
+
  @Test fun explicitlyBackdatedBillDoesNotGenerateOtherObligationsForAnUnopenedMonth(): Unit = runBlocking {
   val db = database()
   try {

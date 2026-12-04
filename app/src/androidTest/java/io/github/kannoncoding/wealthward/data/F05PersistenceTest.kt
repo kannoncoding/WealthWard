@@ -446,6 +446,37 @@ class F05PersistenceTest {
    assertEquals(snapshot, r.snapshot())
   } finally { db.close() }
  }
+ @Test fun reconciliationUsesHistoricalHoldsAndAppliesOneAdjustmentAtomically(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash(amount = 100_000L)
+   ledger.execute(F05Command.CreateHold("hold","a",2_000L,"Merchant",day))
+   ledger.execute(F05Command.ReleaseHold("release","hold"))
+   val values = F05Command.Reconcile("compare","a","2026-11-02","AVAILABLE",97_500L,emptyList(),holdsKnown = true)
+   val preview = ledger.previewReconciliation(values)
+   assertEquals(98_000L,preview.recordedMinor)
+   assertEquals(-500L,preview.differenceMinor)
+   assertEquals(100_000L,ledger.previewReconciliation(values.copy(balanceType = "BOOKED")).recordedMinor)
+   fails { ledger.execute(values.copy(adjustFromRecordedMinor = 100_000L)) }
+   assertTrue(ledger.snapshot().reconciliations.isEmpty())
+   val confirmed = values.copy(adjustFromRecordedMinor = preview.recordedMinor)
+   ledger.execute(confirmed)
+   ledger.execute(confirmed)
+   assertEquals(99_500L,ledger.snapshot().accounts.single().balanceMinor)
+   assertEquals(-500L,ledger.snapshot().operations.single().amountMinor)
+   assertTrue(ledger.snapshot().reconciliations.single().applied)
+   val zero = ledger.previewReconciliation(values)
+   assertEquals(0L,zero.differenceMinor)
+   ledger.execute(values.copy(requestId = "matched",adjustFromRecordedMinor = zero.recordedMinor))
+   assertEquals(1,ledger.snapshot().operations.size)
+   assertEquals("MATCHED",ledger.snapshot().reconciliations.first { it.id=="matched" }.status)
+   val snapshot = ledger.snapshot()
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(snapshot,ledger.snapshot())
+  } finally { db.close() }
+ }
  @Test fun durableIdempotencyDistinguishesRetriesFromLegitimateIdenticalPurchases() = runBlocking {
   val name="f05-idempotency.db";context.deleteDatabase(name)
   fun open()=Room.databaseBuilder(context,WealthDatabase::class.java,name).build()

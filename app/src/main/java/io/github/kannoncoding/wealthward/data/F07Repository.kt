@@ -53,9 +53,10 @@ class F07Repository(private val db: WealthDatabase) {
             .associate { it.id to it.unassignedMinor }.toMutableMap()
         val savings = goals.sortedWith(compareBy<SavingGoal> { it.priority }.thenBy { it.targetDate }.thenBy { it.id }).map { goal ->
             val related = events.filter { it.goalId == goal.id || it.destinationGoalId == goal.id }
-            val monthly = netSavingContributions(data, goal.id, month)
             val accounts = financial.accounts.flatMap { it.reserves }.filter { it.purposeId == savingPurpose(goal.id) && it.minor > 0 }
             val funded = f07Sum(accounts.map { it.minor })
+            val monthly = Math.addExact(netSavingContributions(data, goal.id, month),
+                scheduledSavingContributions(state, goal.id, month).coerceAtMost(funded))
             val pending = if (state.fundIsArchived(savingPurpose(goal.id))) 0 else
                 minOf(CommitmentMath.pendingSaving(goal.monthlyMinor ?: 0L, monthly), (goal.targetMinor - funded).coerceAtLeast(0))
             val linked = financial.funds.find { it.id == savingPurpose(goal.id) }?.preferredAccountId
@@ -204,7 +205,13 @@ class F07Repository(private val db: WealthDatabase) {
                 data.f07Add("checks", row(check, command.requestId).put("sequence", entries.size + 1)
                     .put("operationId", if (delta != 0L) linkId else JSONObject.NULL).put("resultingPrincipal", check.principalMinor))
             }
-            is F07Command.SaveGoal -> data.f07Add("goals", row(command.goal, command.requestId))
+            is F07Command.SaveGoal -> {
+                val goal = command.goal
+                goal.extraIncomeId?.let { incomeId ->
+                    state.validateScheduledIncomeLink(incomeId, goal.currency, savingPurpose(goal.id))
+                }
+                data.f07Add("goals", row(goal, command.requestId))
+            }
             is F07Command.MoveSaving -> {
                 val event = command.event
                 val goal = data.f07Row("goals", event.goalId).savingGoal()
