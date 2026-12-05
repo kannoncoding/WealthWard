@@ -54,44 +54,52 @@ internal fun recordAction(title: String, subject: String, enabled: Boolean = tru
 internal fun MovementActions(open: (String, String) -> Unit) {
     val palette = LocalPalette.current
     val spacing = LocalUiSize.current.spacingScale
+    val dark = palette.accent == Turquoise
+    val primary = MovementAction(localized("Registrar gasto"), R.drawable.ic_ww_movement_registrar_gasto, "expense")
     val actions = listOf(
-        MovementAction(localized("Registrar gasto"), R.drawable.ic_ww_movement_registrar_gasto, "expense"),
         MovementAction(localized("Registrar ingreso"), R.drawable.ic_ww_movement_registrar_ingreso, "income"),
         MovementAction(localized("Compra a crédito"), R.drawable.ic_ww_movement_compra_acredito, "credit", localized("Compra con tarjeta de crédito")),
         MovementAction(localized("Pagar tarjeta"), R.drawable.ic_ww_movement_pagar_tarjeta, CARD_PAYMENT_OPTIONS, localized("Pagar tarjeta de crédito")),
         MovementAction(localized("Transferir"), R.drawable.ic_ww_movement_transferir, "transfer", localized("Transferencia entre cuentas")),
         MovementAction(localized("Retirar efectivo"), R.drawable.ic_ww_movement_retirar_efectivo, "withdraw"),
-        MovementAction(localized("Conversión CRC / USD"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx", subject = "CRC"),
-        MovementAction(localized("Conversión USD / CRC"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx", subject = "USD"),
+        MovementAction(localized("Conversión de moneda"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
         MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),
     )
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp * spacing)) {
+    val fill = if (dark) Color(0xFF242322) else Color(0xFFFAF1E1)
+    val textColor = if (dark) Color(0xFFF6EDDD) else Color(0xFF151515)
+    val iconColor = if (dark) Color(0xFF00BFB7) else Color(0xFF006563)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp * spacing)) {
+        MovementActionTile(primary, Modifier.fillMaxWidth().heightIn(min = 54.dp), Color(0xFF00BFB7),
+            Color(0xFF151515), Color(0xFF151515), open)
         actions.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp * spacing)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { action ->
-                    val primary = action.route == "expense"
-                    val layout = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
-                    val surface = if (primary) layout.panelShape(Turquoise, radius = 11) else layout.actionSurface(radius = 11)
-                    Row(
-                        surface.clickable(role = Role.Button) { open(action.route, action.subject) }
-                            .semantics { contentDescription = action.accessibilityLabel }
-                            .padding(horizontal = 10.dp * spacing, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp * spacing),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(action.icon), null, Modifier.size(if (primary) 18.dp else 20.dp),
-                            tint = if (primary) Color(0xFF151515) else palette.accent)
-                        Text(action.label, modifier = Modifier.weight(1f).clearAndSetSemantics { },
-                            color = if (primary) Color(0xFF151515) else palette.ink,
-                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    }
+                    MovementActionTile(action, Modifier.weight(1f).fillMaxHeight().heightIn(min = 52.dp),
+                        fill, textColor, iconColor, open)
                 }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
 }
 
-private data class MovementAction(val label: String, val icon: Int, val route: String, val accessibilityLabel: String = label, val subject: String = "")
+@Composable
+private fun MovementActionTile(action: MovementAction, modifier: Modifier, fill: Color, textColor: Color,
+    iconColor: Color, open: (String, String) -> Unit) {
+    Row(
+        modifier.panelShape(fill, radius = 11).clickable(role = Role.Button) { open(action.route, "") }
+            .semantics { contentDescription = action.accessibilityLabel }
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(action.icon), null, Modifier.size(if (action.route == "expense") 22.dp else 20.dp), tint = iconColor)
+        Text(action.label, Modifier.weight(1f).clearAndSetSemantics { }, color = textColor,
+            style = MaterialTheme.typography.labelLarge.copy(lineHeight = 17.sp))
+    }
+}
+
+private data class MovementAction(val label: String, val icon: Int, val route: String, val accessibilityLabel: String = label)
 @Composable
 internal fun AccountActions(actions: List<CompactAction>) {
     ActionGridRows(actions, 2, 6.dp * LocalUiSize.current.spacingScale, LocalPalette.current.ink, Int.MAX_VALUE,

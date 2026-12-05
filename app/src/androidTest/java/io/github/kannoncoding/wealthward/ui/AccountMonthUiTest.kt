@@ -314,4 +314,47 @@ class AccountMonthUiTest {
         ui.onNodeWithText("Pagado").assertDoesNotExist()
         ui.onNodeWithText("Agua").assertDoesNotExist()
     }
+
+    @Test fun monthlyBillEditorUsesTheSelectedMonthsRevisionsAndKeepsPausedBillsReachable() {
+        val month = mutableStateOf("2026-11")
+        val internet = RecurringTemplate("internet", 1, "Internet Casa", "Hogar", PlanNature.FIXED,
+            2_000_000, Currency.CRC, "2026-11")
+        val revised = internet.copy(version = 2, name = "Internet revisado", effectiveMonth = "2026-12")
+        val water = internet.copy(id = "water", name = "Agua", effectiveMonth = "2026-12")
+        val paused = water.copy(id = "music", name = "Música", paused = true)
+        fun scheduled(template: RecurringTemplate) = PlannedOccurrence(
+            "${template.id}:${template.effectiveMonth}", template.id, template.version, template.effectiveMonth,
+            0, template.name, template.group, template.nature, template.currency, "${template.effectiveMonth}-12",
+            template.minor, null, 0, template.minor, null, null, false, emptyList(),
+        )
+        val plan = F06Snapshot(
+            templates = listOf(internet, revised, water, paused),
+            occurrences = listOf(scheduled(internet), scheduled(revised), scheduled(water)),
+        )
+        val routes = mutableListOf<Pair<String, String>>()
+        ui.setContent {
+            WealthTheme(false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ConfigurationSection("sectionBillsEdit", month.value, {}, plan, F07Snapshot(), F05Snapshot(),
+                        { route, id -> routes.add(route to id) }, back = {})
+                }
+            }
+        }
+        ui.onNodeWithText("Internet Casa").performClick()
+        ui.onNodeWithText("Internet revisado").assertDoesNotExist()
+        ui.onNodeWithText("Agua").assertDoesNotExist()
+        ui.onNodeWithText("Música").assertDoesNotExist()
+
+        ui.runOnIdle { month.value = "2026-12" }
+        ui.onNodeWithText("Internet Casa").assertDoesNotExist()
+        ui.onNodeWithText("Internet revisado").assertIsDisplayed()
+        ui.onNodeWithText("Agua").assertIsDisplayed()
+        ui.onNodeWithText("Música").performClick()
+        ui.runOnIdle {
+            org.junit.Assert.assertEquals(listOf("f06template" to "internet", "f06template" to "music"), routes)
+        }
+
+        ui.runOnIdle { month.value = "2026-10" }
+        ui.onNodeWithText("No hay gastos fijos ni suscripciones para editar.").assertIsDisplayed()
+    }
 }

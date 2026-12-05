@@ -125,6 +125,8 @@
 !/app/src/main/res/values-v31/themes.xml
 !/app/src/main/res/font/inter_variable.ttf
 !/app/src/main/res/raw/inter_license.txt
+!/app/src/main/res/font/playfair_display_variable.ttf
+!/app/src/main/res/raw/playfair_display_license.txt
 !/app/src/test/java/io/github/kannoncoding/wealthward/ui/AccountMonthTest.kt
 !/docs/monthly-rollover.md
 !/app/src/main/java/io/github/kannoncoding/wealthward/data/CategoryCatalog.kt

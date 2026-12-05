@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -159,6 +160,24 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
  val populated = purposes.isNotEmpty() || hasSavings
  var showIntents by rememberSaveable { mutableStateOf(false) }
 
+ if (showIntents) {
+  SavingsPanel(gap = 10) {
+   Text(localized("¿Qué querés hacer?"), style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 22.sp))
+   Text(localized("Ahorrá poco a poco para una meta o apartá dinero que ya tenés en una cuenta."),
+    color = savingsMuted(), style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 17.sp))
+   WorkspaceAction("Ahorrar para una meta", primary = true) { open("f07goal", "") }
+   WorkspaceAction("Apartar dinero que ya tengo", primary = true) { open("apartMoney", "") }
+  }
+ } else WorkspaceAction("Añadir meta o apartado") { showIntents = true }
+ WorkspaceAction("Ver proyectos") { open("sectionFinancialProjects", "") }
+ if (populated) SavingsDivider() else if (!showIntents) {
+  SavingsPanel(gap = 10) {
+   Text(localized("Todavía no hay ahorros ni metas"), style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp, lineHeight = 21.sp))
+   Text(localized("Podés añadir una meta o apartar dinero de una cuenta."), color = savingsMuted(),
+    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 17.sp))
+  }
+ }
+
  purposes.forEach { fund ->
   val canRelease = fund.balances.any { balance ->
    balance.minor > 0 && ledger.accounts.any { it.id == balance.accountId && !it.archived }
@@ -184,7 +203,7 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
   val actions = reserveFundActions(fund, ledger, open, editGoalId = goal.id) +
    recordAction(localized("Registrar aporte externo"), goal.name) { open("f07external", goal.id) }
   SavingsRecord(
-   name = goal.name, summary = localized("Ahorrado · {0} de {1}", money(status.fundedMinor, goal.currency), money(goal.targetMinor, goal.currency)),
+   name = goal.name, summary = localized("Ahorrado · {0} de {1}", plannedMoney(status.fundedMinor, goal.currency), plannedMoney(goal.targetMinor, goal.currency)),
    primaryLabel = "Agregar ahorro", primary = { open("f07contribute", goal.id) },
    actions = actions.filterNot { it.shortLabel == localized("Aportar") },
    details = buildString {
@@ -202,18 +221,16 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
    },
   )
  }
- if (!populated || showIntents) {
-  SavingsPanel {
-   Text(localized("¿Qué querés hacer?"), style = MaterialTheme.typography.titleLarge)
-   Text(localized("Ahorrá poco a poco para una meta o apartá dinero que ya tenés en una cuenta."),
-    color = savingsMuted(), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 16.sp))
-   SavingsAction("Ahorrar para una meta", filled = true) { open("f07goal", "") }
-   SavingsAction("Apartar dinero que ya tengo", filled = true) { open("apartMoney", "") }
-  }
- } else {
-  SavingsAction("Añadir meta o apartado") { showIntents = true }
+}
+
+@Composable
+private fun SavingsDivider() {
+ val gold = if (LocalPalette.current.accent == Turquoise) Color(0xFFD4B577) else Color(0xFF88693A)
+ Box(Modifier.fillMaxWidth().height(5.dp)) {
+  Box(Modifier.align(Alignment.Center).fillMaxWidth().height(1.dp).background(gold.copy(alpha = .43f)))
+  Box(Modifier.align(Alignment.TopCenter).offset(y = (-2).dp).size(5.dp).rotate(45f)
+   .background(gold, RoundedCornerShape(1.dp)))
  }
- SavingsAction("Ver proyectos") { open("sectionFinancialProjects", "") }
 }
 
 @Composable
@@ -223,10 +240,10 @@ private fun SavingsRecord(
 ) {
  var expanded by rememberSaveable(name) { mutableStateOf(false) }
  SavingsPanel {
-  Text(name, style = MaterialTheme.typography.titleLarge)
-  Text(summary, color = savingsMuted(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp))
-  SavingsAction(primaryLabel, filled = true, action = primary)
-  SavingsAction(if (expanded) "Ocultar detalles" else "Ver detalles", filled = true) { expanded = !expanded }
+  Text(name, style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp, lineHeight = 21.sp))
+  Text(summary, color = savingsMuted(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 16.sp))
+  WorkspaceAction(primaryLabel, action = primary)
+  WorkspaceAction(if (expanded) "Ocultar detalles" else "Ver detalles") { expanded = !expanded }
   if (expanded) {
    Text(details, style = MaterialTheme.typography.bodyMedium)
    RecordActionGrid(actions)
@@ -235,44 +252,57 @@ private fun SavingsRecord(
 }
 
 @Composable
-private fun savingsMuted() =
- if (LocalPalette.current.accent == Turquoise) Color(0xFFC7BBA5) else Color(0xFF655C4E)
+private fun savingsMuted() = WorkspaceColors.muted
 
 @Composable
-private fun SavingsPanel(content: @Composable ColumnScope.() -> Unit) {
- val palette = LocalPalette.current
+private fun SavingsPanel(gap: Int = 8, content: @Composable ColumnScope.() -> Unit) {
  val spacing = LocalUiSize.current.spacingScale
  val shape = RoundedCornerShape(14.dp * spacing)
- androidx.compose.runtime.CompositionLocalProvider(LocalCardSurface provides palette.panel) {
-  Column(Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.divider, shape)
-   .padding(13.dp * spacing), verticalArrangement = Arrangement.spacedBy(8.dp * spacing), content = content)
+ val fill = WorkspaceColors.fill
+ androidx.compose.runtime.CompositionLocalProvider(LocalCardSurface provides fill) {
+  Column(Modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, WorkspaceColors.outline, shape)
+   .padding(horizontal = 14.dp * spacing, vertical = 13.dp * spacing),
+   verticalArrangement = Arrangement.spacedBy(gap.dp * spacing), content = content)
  }
 }
 
 @Composable
-private fun SavingsAction(label: String, filled: Boolean = false, action: () -> Unit) {
- val palette = LocalPalette.current
+internal fun WorkspaceAction(label: String, primary: Boolean = false, enabled: Boolean = true, action: () -> Unit) {
  val spacing = LocalUiSize.current.spacingScale
- val dark = palette.accent == Turquoise
- val fill = if (filled || LocalCardSurface.current != null) palette.insetButtonFill else palette.panel
- val outline = if (dark) Color(0xFF746C5D) else Color(0xFF8A7E68)
+ val dark = LocalPalette.current.accent == Turquoise
+ val colors = WorkspaceColors
+ val fill = if (primary && enabled) colors.accent else colors.fill
+ val ink = if (!enabled) colors.muted else if (primary) {
+  if (dark) Color(0xFF161616) else Color.White
+ } else colors.ink
  val shape = RoundedCornerShape(12.dp * spacing)
- Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(fill).border(1.dp, outline, shape)
-  .clickable(role = Role.Button, onClick = action).padding(horizontal = 10.dp * spacing, vertical = 6.dp),
+ val outline = if (primary && enabled) Modifier else Modifier.border(1.dp, colors.outline, shape)
+ Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(fill).then(outline)
+  .clickable(enabled = enabled, role = Role.Button, onClick = action).padding(horizontal = 10.dp * spacing, vertical = 6.dp),
   contentAlignment = Alignment.Center) {
-  Text(localized(label), color = palette.ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
+  Text(localized(label), color = ink, style = MaterialTheme.typography.labelLarge)
  }
+}
+
+internal object WorkspaceColors {
+ val fill @Composable get() = themed(Color(0xFFFAF1E1), Color(0xFF242323))
+ val outline @Composable get() = themed(Color(0xFFBAA98E), Color(0xFF746C5D))
+ val ink @Composable get() = themed(Color(0xFF151515), Color(0xFFF7EFDF))
+ val accent @Composable get() = themed(Color(0xFF005753), Turquoise)
+ val muted @Composable get() = themed(Color(0xFF655C4E), Color(0xFFC7BBA5))
+
+ @Composable private fun themed(light: Color, dark: Color) =
+  if (LocalPalette.current.accent == Turquoise) dark else light
 }
 
 @Composable internal fun SavingsProjects(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit) {
  val funds = ledger.funds.filter { !it.archived && it.kind == ReserveFundKind.PROJECT }.associateBy { it.id }
+ WorkspaceAction("Crear proyecto", primary = true) { open("f07project", "") }
  if (funds.isEmpty()) {
   SavingsPanel {
-   Text(localized("Todavía no tenés proyectos"), style = MaterialTheme.typography.titleLarge)
-   Text(localized("Tus proyectos aparecerán acá."), color = savingsMuted())
+   Text(localized("Todavía no hay proyectos"), style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp, lineHeight = 21.sp))
   }
  }
- SavingsAction("Crear proyecto") { open("f07project", "") }
  plan.projects.forEach { status ->
   val project = status.project
   val fund = funds[projectFundId(project.id)] ?: return@forEach

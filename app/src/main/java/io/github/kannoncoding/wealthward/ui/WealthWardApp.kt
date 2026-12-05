@@ -2,6 +2,7 @@ package io.github.kannoncoding.wealthward.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
@@ -14,6 +15,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -138,6 +140,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var summaryPaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
   var creditPurchaseId by rememberSaveable { mutableStateOf("") }
   var purchasePaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+  var conversionReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
   var salaryScheduleReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
   val reviewSummaryPayment = screen == "f06pay" && backStack.lastOrNull()?.let { page ->
    page[1] in setOf("upcoming", "summaryPayments") || (page[0] == "0" && page[1].isEmpty())
@@ -145,6 +148,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var formMonth by rememberSaveable { mutableStateOf(currentMonth) }
   var occurrenceMonth by rememberSaveable(currentMonth) { mutableStateOf(currentMonth) }
   var subject by rememberSaveable { mutableStateOf("") }
+  val editingBillForMonth = screen == "f06template" && backStack.lastOrNull()?.getOrNull(1) == "sectionBillsEdit"
   val installmentMonth = subject.substringBefore("/").takeIf { screen == "f07installment" && it > planningMonth }
   var futureInstallment by remember(installmentMonth, subject) { mutableStateOf<PlannedOccurrence?>(null) }
   LaunchedEffect(installmentMonth, subject, commitmentEvent) {
@@ -207,7 +211,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val drafts = remember(saved, draftScope) { Drafts(saved, draftPreferences).apply { this.scope = draftScope } }
   var confirmClear by remember(draftScope) { mutableStateOf(false) }
   var formRevision by remember(draftScope) { mutableIntStateOf(0) }
-  val missingMovement = missingMovementProduct(screen, subject, snapshot, drafts).takeIf { ready }
+  val missingMovement = if (ready && screen != "fx") missingMovementProduct(screen, subject, snapshot, drafts) else null
+  val conversionPicker = if (screen == "fx") drafts.get("picker") else ""
   val hasDraftForm = (screen !in summaryDetailScreens || screen == "summaryTargetEdit") && screen.isNotEmpty() && missingMovement == null && accountHistoryTitle == null && !screen.startsWith("section") &&
    !screen.startsWith("f10") && screen !in setOf("upcoming", "f08", "creditPurchaseReceipt", "summaryPaymentReceipt", "salaryScheduleReceipt", "purchasePaymentSaved", "accountOrder", "accountOrderSaved")
   val errorFocus = remember { FocusRequester() }
@@ -253,10 +258,13 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    failure = ""
   }
   fun open(action: String, id: String = "") {
+   val targetMonth = if (action == "f06template" && screen in setOf("sectionBills", "sectionBillsEdit")) {
+    occurrenceMonth
+   } else currentMonth
    rememberPage()
    screen = action
    subject = id
-   formMonth = currentMonth
+   formMonth = targetMonth
    failure = ""
    success = ""
   }
@@ -342,6 +350,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   }
   fun back() {
    if (busy) return
+   if (conversionPicker.isNotEmpty()) {
+    drafts.set("picker", "")
+    failure = ""
+    return
+   }
    if (selected == 0 && screen.isEmpty()) (context as? android.app.Activity)?.finish()
    else {
     previousPage()
@@ -366,6 +379,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       else Drafts(saved, draftPreferences).apply {
        this.scope = "$screen:${android.net.Uri.encode(subject)}"
        set(field, command.id)
+       if (screen == "fx") set("picker", "")
       }
      } else if (command is F05Command.CreateAccount && screen == "account" && subject == "credit-origin") {
       previousPage()
@@ -410,6 +424,15 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       )
       previousPage()
       open("creditPurchaseReceipt", creditAccount.id)
+     } else if (command is F05Command.Transfer && screen == "fx") {
+      val origin = snapshot.accounts.first { it.id == command.sourceId }
+      val target = snapshot.accounts.first { it.id == command.destinationId }
+      conversionReceipt = arrayListOf(
+       "${plannedMoney(kotlin.math.abs(command.amountMinor), origin.currency)} · ${origin.name}",
+       "${plannedMoney(kotlin.math.abs(command.destinationMinor), target.currency)} · ${target.name}",
+      )
+      previousPage()
+      open("conversionReceipt")
      } else if (command is F05Command.Transfer && screen == "purchasePayment") {
       val updated = repository.snapshot()
       val card = updated.accounts.first { it.id == command.destinationId }
@@ -467,6 +490,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      loadedPlan = planning.snapshot(planningMonth)
      drafts.clear()
      previousPage()
+     if (command is F06Command.SaveTemplate && screen == "sectionBillsEdit" &&
+      backStack.lastOrNull()?.getOrNull(1) == "sectionBills") previousPage()
      if (receipt != null) {
       if (fromSummary && screen in setOf("upcoming", "summaryPayments")) previousPage()
       paymentFromSummary = fromSummary
@@ -517,10 +542,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   val scroll = key(selected, screen, subject, accountId) { rememberScrollState() }
+  val compactMenuHome = screen.isEmpty() && selected in 2..3
+  val movementHome = screen.isEmpty() && selected == 1
+  val savingsHome = screen == "sectionFinancialSavings" || screen == "sectionFinancialProjects"
+  val conversionHome = screen == "fx" || screen == "conversionReceipt"
+  val compactWorkspace = movementHome || savingsHome || conversionHome
+  val billsOverview = screen == "sectionBills"
+  val revisedMenuLayout = compactMenuHome || billsOverview
   val background = if (cardPaymentActive) SolidColor(CardPaymentBackground) else if (nextPeriodActive || debtArchiveActive) SolidColor(DebtReviewBackground) else if (calculatorActive) {
    val calculatorBackground = if (screenDark) Color(0xFF151515) else Color(0xFFEEE3CC)
    SolidColor(calculatorBackground)
-  } else Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
+  } else if (revisedMenuLayout || compactWorkspace) SolidColor(if (screenDark) Color(0xFF161616) else Color(0xFFF1E4D1))
+  else Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
   Scaffold(containerColor = palette.gradientEnd, contentColor = palette.ink, snackbarHost = { SnackbarHost(exportMessages) }, bottomBar = {
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
@@ -557,19 +590,48 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         { open("calculatorSelection", it.name) }, { calculatorDarkOverride = !screenDark })
       }
      }
-    } else Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding().padding(16.dp * uiSize.spacingScale), verticalArrangement = Arrangement.spacedBy(12.dp * uiSize.spacingScale)) {
+    } else Column(
+     Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding()
+      .padding(horizontal = if (compactWorkspace) 18.dp else if (revisedMenuLayout) 16.dp else 16.dp * uiSize.spacingScale,
+       vertical = if (revisedMenuLayout || compactWorkspace) 16.dp else 16.dp * uiSize.spacingScale),
+     verticalArrangement = Arrangement.spacedBy(when {
+      compactWorkspace -> 10.dp
+      compactMenuHome -> 8.dp
+      billsOverview -> 12.dp
+      else -> 12.dp * uiSize.spacingScale
+     }),
+    ) {
      val summaryHome = screen.isEmpty() && selected == 0
      val savingsSection = screen == "sectionFinancialSavings"
      val savingsProjects = screen == "sectionFinancialProjects"
-     val inlineSectionTitle = screen in setOf("sectionBills", "sectionBillsEdit", "sectionMonthPlan")
-     if (accountDetail || inlineSectionTitle) Row(verticalAlignment = Alignment.CenterVertically) {
-      IconButton(onClick = ::back, enabled = !busy) {
+     val inlineSectionTitle = savingsHome || conversionHome || screen in setOf("sectionBills", "sectionBillsEdit", "sectionMonthPlan")
+     if (savingsHome || conversionHome) Row(Modifier.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+      Box(Modifier.size(44.dp, 48.dp).clickable(enabled = !busy, role = Role.Button, onClick = ::back)
+       .semantics { contentDescription = localized("Volver") }, contentAlignment = Alignment.CenterStart) {
+       Icon(androidx.compose.ui.res.painterResource(io.github.kannoncoding.wealthward.R.drawable.ic_calculator_back),
+        contentDescription = null, modifier = Modifier.padding(start = 7.dp).size(20.dp), tint = WorkspaceColors.ink)
+      }
+      val heading = when {
+       savingsProjects -> "Proyectos"
+       savingsSection -> "Ahorros y Metas"
+       screen == "conversionReceipt" -> "Conversión registrada"
+       conversionPicker == "source" -> "Cuenta de origen"
+       conversionPicker == "destination" -> "Cuenta de destino"
+       else -> "Conversión de moneda"
+      }
+      Text(localized(heading), color = WorkspaceColors.ink, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, lineHeight = 30.sp))
+     } else if (accountDetail || inlineSectionTitle) Row(verticalAlignment = Alignment.CenterVertically) {
+      IconButton(onClick = ::back, enabled = !busy, modifier = if (billsOverview) Modifier.width(40.dp) else Modifier) {
        Icon(androidx.compose.ui.res.painterResource(io.github.kannoncoding.wealthward.R.drawable.ic_calculator_back),
         contentDescription = localized("Volver"), tint = palette.ink)
       }
       Text(if (accountDetail) localized("Detalle de cuenta") else configurationTitle(screen),
        style = if (inlineSectionTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-       fontSize = if (screen == "sectionBillsEdit") 18.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+       fontSize = when {
+        billsOverview -> (22 / uiSize.fontScale).sp
+        screen == "sectionBillsEdit" -> 18.sp
+        else -> androidx.compose.ui.unit.TextUnit.Unspecified
+       },
        fontWeight = FontWeight.Bold)
      } else if (screen.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       CompactRecordAction(localized("Volver"), enabled = !busy) { back() }
@@ -584,7 +646,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      if (!summaryHome && !accountDetail && !inlineSectionTitle) Text(when {
       screen in summaryDetailScreens -> summaryDetailTitle(screen)
       accountHistoryTitle != null -> accountHistoryTitle
-      screen == "sectionFinancialProjects" -> localized("Proyectos")
       screen.startsWith("section") -> configurationTitle(screen)
       screen.isEmpty() -> Tabs[selected.coerceAtMost(Tabs.lastIndex)]
       screen == "upcoming" -> localized("Próximamente")
@@ -597,8 +658,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen == "salaryScheduleReceipt" -> localized("Salario programado")
       screen == "purchasePayment" -> localized("Pagar esta compra")
       screen == "purchasePaymentSaved" -> localized("Compra pagada")
-      screen == "fx" && subject == "CRC" -> localized("Conversión CRC / USD")
-      screen == "fx" && subject == "USD" -> localized("Conversión USD / CRC")
       screen in cardPaymentScreens -> localized("Pagar tarjeta")
       screen == "account" && subject.startsWith("movement-origin:card:") -> localized("Agregar tarjeta")
       screen == "f08" -> localized("Pronóstico de cierre")
@@ -612,14 +671,21 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen == "account" && subject == "credit-origin" -> localized("Crear tarjeta")
       screen == "account" && subject == "summary-first-account" -> localized("Nueva cuenta")
       screen == "f06template" -> {
-       val template = plan.templates.filter { it.id == subject }.maxByOrNull { it.version }
+       val template = if (editingBillForMonth) plan.billRevision(subject, formMonth)
+        else plan.templates.filter { it.id == subject }.maxByOrNull { it.version }
        template?.name ?: localized("Crear gasto fijo o suscripción")
       }
       screen.startsWith("f06") -> f06Title(screen)
       screen.startsWith("f07") -> f07Title(screen)
       else -> actionTitle(screen)
-     }, modifier = Modifier.padding(horizontal = if (savingsSection || savingsProjects) 0.dp else 5.dp, vertical = 6.dp),
-      style = if (savingsSection || savingsProjects) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
+     }, modifier = if (movementHome) Modifier.padding(vertical = 12.dp)
+        else Modifier.padding(horizontal = if (compactMenuHome || savingsProjects) 0.dp else 5.dp, vertical = 6.dp),
+      style = when {
+       movementHome -> MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, lineHeight = 30.sp)
+       compactMenuHome || savingsProjects -> MaterialTheme.typography.headlineSmall
+       else -> MaterialTheme.typography.headlineLarge
+      },
+      fontSize = if (compactMenuHome) (22 / uiSize.fontScale).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
       fontWeight = FontWeight.Bold)
      if (!summaryHome && (!ready || busy)) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = localized("Procesando") })
      if (!summaryHome && screen != "f10Summary" && failure.isNotEmpty()) Text(failure, color = MaterialTheme.colorScheme.error, modifier = Modifier.focusRequester(errorFocus).focusable().semantics { liveRegion = LiveRegionMode.Assertive })
@@ -628,7 +694,13 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       Text(commitmentError, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
      }
      if (screen.isNotEmpty() && screen !in summaryDetailScreens && !accountSection && !savingsSection && !savingsProjects && accountHistoryTitle == null) key(formRevision) {
-      if (missingMovement != null) {
+      if (screen == "fx") {
+       if (ready) CurrencyConversionContent(snapshot, drafts, busy,
+        onCreate = { currency, field -> open("account", "movement-origin:cash:${currency.name}:$field") },
+        onSubmit = ::submit)
+      } else if (screen == "conversionReceipt") {
+       if (conversionReceipt.size == 2) CurrencyConversionReceipt(conversionReceipt[0], conversionReceipt[1], ::back)
+      } else if (missingMovement != null) {
        MissingMovementProductContent(missingMovement, drafts, busy, { open("account", missingMovement.route) }, ::back)
       } else if (screen == "accountOrder") {
        AccountOrder(snapshot.accounts.filterNot { it.archived }, busy, isDark) { orderedIds ->
@@ -725,7 +797,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         },
        )
        Action("Idioma / Language", menu = true) { open("sectionLanguage") }
-       Action(localized("Editar Categorías"), menu = true) { open("sectionCategories") }
       } else if (screen == "sectionLanguage") {
        LanguageSettings(context)
       } else if (screen.startsWith("section")) {
@@ -748,7 +819,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        }, plan, commitmentPlan, snapshot, ::open, draft = drafts)
       } else if (screen.startsWith("f10")) {
        if (ready) F10Screen(screen, container.files, busy, { busy = it }, { failure = it }, { success = it })
-      } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() })
+      } else if(screen.startsWith("f06")) F06Form(screen,subject,formMonth,plan,snapshot,drafts,busy,{ failure=it },::submitPlan,{ back() },
+       editingBillForMonth = editingBillForMonth)
       else if(screen.startsWith("f07")) {
        val formPlan = futureInstallment?.let { future ->
         commitmentPlan.copy(installments = commitmentPlan.installments.filterNot { it.id == future.id } + future)
@@ -778,21 +850,19 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        }
        MovementActions(::open)
        if (historyExists || snapshot.holds.isNotEmpty()) {
-        Text(ledgerMonth(month), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(ledgerMonth(month), style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp))
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-         MovementCategoryFilter(snapshot.categories, movementCategory, Modifier.weight(1f).fillMaxHeight()) { movementCategory = it }
+         MovementCategoryFilter(snapshot.categories, movementCategory, Modifier.weight(1f).fillMaxHeight(),
+          search = filter, onSearch = { filter = it }) { movementCategory = it }
          val monthAction = if (previousMovementMonth) localized("Ver mes actual") else localized("Ver mes anterior")
          Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
-          .panelShape(LocalPalette.current.ink, radius = 11)
+          .panelShape(if (screenDark) Color(0xFFEEE3CC) else Color(0xFF171B1C), radius = 10)
           .clickable(role = Role.Button) { previousMovementMonth = !previousMovementMonth }
-          .padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.CenterStart) {
-          Text(monthAction, color = LocalPalette.current.base, style = MaterialTheme.typography.labelLarge)
+          .padding(horizontal = 13.dp, vertical = 6.dp), contentAlignment = Alignment.CenterStart) {
+          Text(monthAction, color = LocalPalette.current.base, style = MaterialTheme.typography.labelMedium)
          }
         }
         GoldClasp()
-       }
-       if (historyExists) {
-        OutlinedTextField(filter, { filter = it }, label = { Text(localized("Filtrar historial: comercio, fecha o categoría")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
        }
        if (movements.isEmpty() && ready) {
         MovementEmptyState(historyExists, hasFilter) {
@@ -800,7 +870,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          filter = ""
         }
        }
-       OperationCards(snapshot, movements, ::open)
+       OperationCards(snapshot, movements, ::open, compact = true)
        if (movements.isNotEmpty() && holds.isNotEmpty()) GoldClasp()
        HoldCards(snapshot.copy(holds = holds), ::open)
       }
@@ -991,16 +1061,31 @@ private fun OperationDetail.historyTitle() =
  if (historyExists && hasFilter) Action(localized("Quitar filtro"), onClick = clearFilter)
 }
 
-@Composable private fun MovementCategoryFilter(categories: List<LedgerCategory>, selected: String, modifier: Modifier = Modifier, select: (String) -> Unit) {
+@Composable private fun MovementCategoryFilter(categories: List<LedgerCategory>, selected: String, modifier: Modifier = Modifier,
+ search: String = "", onSearch: ((String) -> Unit)? = null, select: (String) -> Unit) {
  var expanded by remember { mutableStateOf(false) }
  val all = localized("Todas las categorías")
  Box(modifier, propagateMinConstraints = true) {
-  OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+  val label = categories.firstOrNull { it.id == selected }?.name ?: all
+  if (onSearch != null) {
+   val dark = LocalPalette.current.accent == Turquoise
+   val outline = if (dark) Color(0xFF4D463C) else Color(0xFFD8C6B3)
+   Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    .panelShape(if (dark) Color(0xFF262422) else Color(0xFFF8F5EE), radius = 10)
+    .border(1.dp, outline, RoundedCornerShape(10.dp * LocalUiSize.current.spacingScale))
+    .clickable(role = Role.Button) { expanded = true }.padding(horizontal = 13.dp, vertical = 6.dp),
+    contentAlignment = Alignment.CenterStart) {
+    Text(search.ifBlank { label }, style = MaterialTheme.typography.labelMedium)
+   }
+  } else OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
    shape = MaterialTheme.shapes.extraSmall, colors = outlineActionColors(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-   Text(categories.firstOrNull { it.id == selected }?.name ?: all, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+   Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
    Text("⌄", Modifier.clearAndSetSemantics { })
   }
   DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+   if (onSearch != null) OutlinedTextField(search, onSearch,
+    label = { Text(localized("Filtrar historial: comercio, fecha o categoría")) },
+    modifier = Modifier.width(280.dp).padding(horizontal = 12.dp), singleLine = true)
    DropdownMenuItem(text = { Text(all) }, onClick = { select(""); expanded = false })
    categories.forEach { category ->
     DropdownMenuItem(text = { Text(category.name) }, onClick = { select(category.id); expanded = false })
@@ -1009,14 +1094,15 @@ private fun OperationDetail.historyTitle() =
  }
 }
 
-@Composable private fun OperationCards(snapshot: F05Snapshot, operations: List<OperationDetail>, open: (String, String) -> Unit) {
+@Composable private fun OperationCards(snapshot: F05Snapshot, operations: List<OperationDetail>, open: (String, String) -> Unit, compact: Boolean = false) {
  val categoryNames = snapshot.categories.associate { it.id to it.name }
  fun categoryLabel(value: String) = categoryNames[categoryId(value)] ?: value
- Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+ Column(verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 5.dp)) {
  operations.asReversed().sortedByDescending { it.bookedDate ?: it.date }.forEachIndexed { index, operation ->
-  if (index > 0) GoldClasp()
+  if (index > 0 && !compact) GoldClasp()
   val account = snapshot.accounts.find { it.id == operation.accountId }
-  Panel {
+  key(operation.id) {
+   var expanded by rememberSaveable { mutableStateOf(false) }
    val currency = account?.currency ?: Currency.CRC
    fun amount(minor: Long) = ledgerAmount(BigDecimal.valueOf(minor, 2), currency)
    val displayedAmount = when (operation.type) {
@@ -1024,14 +1110,28 @@ private fun OperationDetail.historyTitle() =
     else -> operation.amountMinor
    }
    val effectiveDate = operation.bookedDate ?: operation.date
-   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    Column(Modifier.weight(1f)) {
+   val historyHeader: @Composable (Modifier) -> Unit = { modifier ->
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 0.dp)) {
      Text(operation.historyTitle(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-     Text(ledgerDate(effectiveDate), style = MaterialTheme.typography.bodySmall)
+     Text(ledgerDate(effectiveDate), color = if (compact) {
+      if (LocalPalette.current.accent == Turquoise) Color(0xFFC7BBA5) else Color(0xFF655C4E)
+     } else LocalPalette.current.ink, style = if (compact) MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 16.sp) else MaterialTheme.typography.bodySmall)
     }
     Text(amount(displayedAmount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
      color = LocalPalette.current.balanceColor(displayedAmount.compareTo(0L)))
+    }
    }
+   if (compact) {
+    val dark = LocalPalette.current.accent == Turquoise
+    val fill = if (dark) Color(0xFF202020) else Color(0xFFF8F2E9)
+    val outline = if (dark) Color(0xFF4D463C) else Color(0xFFD8C6B3)
+    historyHeader(Modifier.panelShape(fill, radius = 12)
+     .border(1.dp, outline, RoundedCornerShape(12.dp * LocalUiSize.current.spacingScale))
+     .clickable(role = Role.Button) { expanded = !expanded }.padding(horizontal = 15.dp, vertical = 13.dp))
+   }
+   if (!compact || expanded) Panel {
+   if (!compact) historyHeader(Modifier)
    val detail = listOf(
     account?.name.orEmpty(),
     listOf(categoryLabel(operation.category), operationLabel(operation)).filter { it.isNotBlank() }.distinct().joinToString(" · ") +
@@ -1067,6 +1167,7 @@ private fun OperationDetail.historyTitle() =
      CompactRecordAction(localized("Anular")) { open("void", operation.id) }
      if (!operation.previouslyDeducted && operation.type in listOf("EXPENSE", "CREDIT_PURCHASE")) CompactRecordAction(localized("Reembolsar")) { open("refund", operation.id) }
     }
+   }
    }
   }
  }

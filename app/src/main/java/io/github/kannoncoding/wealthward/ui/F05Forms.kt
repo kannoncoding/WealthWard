@@ -1,14 +1,24 @@
 package io.github.kannoncoding.wealthward.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.kannoncoding.wealthward.domain.*
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -122,6 +132,15 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
   return Money(minor, inputCurrency)
  }
 
+ fun displayedAmount(currency: Currency): String = if (currency == inputCurrency) fields.value(inputKey) else runCatching {
+  rate().convert(amount()).decimal().abs().toPlainString()
+ }.getOrDefault("")
+
+ fun editAmount(currency: Currency, value: String) {
+  fields.draft.set(sideKey, currency.name)
+  fields.draft.set(inputKey, value)
+ }
+
  @Composable fun Show() {
   fields.input(fields.value("crcPerUsd"), localized("Tipo de cambio manual"), numeric = true, prefix = { Text("\$1 USD = ₡") }) {
    fields.draft.set("crcPerUsd", it)
@@ -140,15 +159,145 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
   }
  }
 
- fun command(source: String, destination: String): F05Command.Transfer {
+ private fun convertedAmounts(): Pair<Money, Money> {
   val rate = rate()
   val entered = amount()
   val converted = rate.convert(entered.copy(minor = kotlin.math.abs(entered.minor)))
   require(converted.minor > 0L) { localized("Los dos montos deben ser distintos de cero.") }
-  val sent = if (entered.currency == origin) entered else converted
-  val received = if (entered.currency == target) entered else converted
+  return (if (entered.currency == origin) entered else converted) to
+   (if (entered.currency == target) entered else converted)
+ }
+
+ fun isValid() = runCatching { convertedAmounts(); fields.date() }.isSuccess
+
+ fun command(source: String, destination: String): F05Command.Transfer {
+  val (sent, received) = convertedAmounts()
   return F05Command.Transfer(fields.draft.request(), source, destination, sent.minor, received.minor, fields.date(),
-   rate = rate.destinationPerOrigin(origin), rateSource = "Manual", notes = fields.value("notes"))
+   rate = rate().destinationPerOrigin(origin), rateSource = "Manual", notes = fields.value("notes"))
+ }
+}
+
+@Composable
+internal fun CurrencyConversionContent(
+ snapshot: F05Snapshot, draft: Drafts, busy: Boolean,
+ onCreate: (Currency, String) -> Unit, onSubmit: (F05Command.Transfer) -> Unit,
+) {
+ val accounts = snapshot.accounts.filter { !it.archived && it.kind == "CASH" }
+ val origin = accounts.find { it.id == draft.get("source") }
+ val destinations = if (origin == null) emptyList() else accounts.filter { it.currency != origin.currency }
+ val target = destinations.find { it.id == draft.get("destination") }
+ val picker = draft.get("picker")
+ val f = Fields(draft, busy)
+ if (picker.isNotEmpty()) {
+  val choosingDestination = picker == "destination"
+  if (choosingDestination && origin != null) ConversionHint(localized("Origen: {0}", "${origin.name} · ${origin.currency}"))
+  val options = if (choosingDestination) destinations else accounts
+  options.forEach { account ->
+   val choose: () -> Unit = {
+    if (!choosingDestination && account.currency == target?.currency) draft.set("destination", "")
+    draft.set(picker, account.id)
+    draft.set("picker", "")
+   }
+   ConversionRow(account.currency.name, account.name, onClick = choose.takeUnless { busy })
+  }
+  if (options.isEmpty()) {
+   val currency = if (choosingDestination && origin != null) Currency.entries.first { it != origin.currency } else Currency.CRC
+   ConversionHint(localized("Creá una cuenta compatible para continuar."))
+   WorkspaceAction(localized("Crear cuenta en {0}", currency.name), primary = true, enabled = !busy) { onCreate(currency, picker) }
+  }
+  return
+ }
+ val pickOrigin: () -> Unit = { draft.set("picker", "source") }
+ val pickDestination: () -> Unit = { draft.set("picker", "destination") }
+ ConversionRow(localized("Cuenta de origen"), origin?.let { "${it.name} · ${it.currency}" } ?: localized("Seleccionar cuenta"),
+  onClick = pickOrigin.takeUnless { busy })
+ ConversionRow(localized("Cuenta de destino"), target?.let { "${it.name} · ${it.currency}" }
+  ?: localized(if (origin == null) "Elegí primero la cuenta de origen" else "Seleccionar cuenta"),
+  onClick = pickDestination.takeUnless { busy || origin == null })
+ if (origin == null || target == null) {
+  ConversionHint(localized("Seleccioná dos cuentas de monedas distintas."))
+  return
+ }
+ val amounts = FxTransferFields(f, origin.currency, target.currency)
+ Text("${origin.currency} → ${target.currency}", color = WorkspaceColors.accent,
+  style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+ ConversionInput(localized("Importe que sale"), amounts.displayedAmount(origin.currency),
+  if (origin.currency == Currency.CRC) "₡" else "US$", !busy) { amounts.editAmount(origin.currency, it) }
+ ConversionInput(localized("Importe que entra"), amounts.displayedAmount(target.currency),
+  if (target.currency == Currency.CRC) "₡" else "US$", !busy) { amounts.editAmount(target.currency, it) }
+ val rateLabel = localized("Tipo de cambio manual")
+ val rateStyle = MaterialTheme.typography.bodyMedium.copy(color = WorkspaceColors.muted, fontSize = 13.sp, lineHeight = 16.sp)
+ Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+  Text("$rateLabel · US$ 1 = ₡", style = rateStyle)
+  BasicTextField(draft.get("crcPerUsd"), { draft.set("crcPerUsd", it) },
+   Modifier.weight(1f).heightIn(min = 24.dp).semantics { contentDescription = rateLabel },
+   enabled = !busy, textStyle = rateStyle, cursorBrush = SolidColor(WorkspaceColors.accent),
+   keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
+   decorationBox = { inner ->
+    Box(contentAlignment = Alignment.CenterStart) {
+     if (draft.get("crcPerUsd").isBlank()) Text(localized("Ingresar"), style = rateStyle)
+     inner()
+    }
+   })
+ }
+ val valid = amounts.isValid()
+ WorkspaceAction("Confirmar conversión", primary = true, enabled = !busy && valid) {
+  onSubmit(amounts.command(origin.id, target.id))
+ }
+ var more by rememberSaveable { mutableStateOf(false) }
+ CompactRecordAction(localized(if (more) "Menos opciones" else "Más opciones"), enabled = !busy) { more = !more }
+ if (more) {
+  f.calendar("date", localized("Fecha"), today())
+  f.text("notes", localized("Notas (opcional)"), lines = 2)
+ }
+}
+
+@Composable
+internal fun CurrencyConversionReceipt(sent: String, received: String, back: () -> Unit) {
+ ConversionRow(localized("Importe que salió"), sent)
+ ConversionRow(localized("Importe que entró"), received)
+ WorkspaceAction("Volver a Movimientos", primary = true, action = back)
+}
+
+@Composable
+private fun ConversionHint(text: String) {
+ Text(text, color = WorkspaceColors.muted, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 16.sp))
+}
+
+@Composable
+private fun ConversionRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+ ConversionCard(label, onClick) {
+  Text(value, color = WorkspaceColors.ink, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 18.sp))
+ }
+}
+
+@Composable
+private fun ConversionInput(label: String, value: String, prefix: String, enabled: Boolean, onChange: (String) -> Unit) {
+ val color = WorkspaceColors.ink
+ val style = MaterialTheme.typography.titleMedium.copy(color = color, lineHeight = 18.sp)
+ ConversionCard(label) {
+  Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+   Text(prefix, style = style)
+   BasicTextField(value, onChange, Modifier.weight(1f).semantics { contentDescription = label },
+    enabled = enabled, textStyle = style, cursorBrush = SolidColor(WorkspaceColors.accent),
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+  }
+ }
+}
+
+@Composable
+private fun ConversionCard(label: String, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+ val colors = WorkspaceColors
+ val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
+ Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).panelShape(colors.fill, radius = 12)
+  .border(1.dp, colors.outline, RoundedCornerShape(12.dp * LocalUiSize.current.spacingScale)).then(click)
+  .padding(horizontal = 15.dp, vertical = 9.dp),
+  horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+  Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+   ConversionHint(label)
+   content()
+  }
+  if (onClick != null) Text("›", color = colors.accent, fontSize = 23.sp)
  }
 }
 

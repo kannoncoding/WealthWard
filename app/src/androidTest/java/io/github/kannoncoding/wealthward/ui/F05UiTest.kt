@@ -48,9 +48,12 @@ class F05UiTest {
     draft.scope = "${action.value}:${subject.value}"
     Column(Modifier.verticalScroll(rememberScrollState())) {
      Text(status.value)
-     if (action.value.isNotEmpty()) F05Form(action.value, subject.value, state.value, draft, false, { status.value = it }, { command ->
+     val submit: (F05Command) -> Unit = { command ->
       scope.launch { try { repo.execute(command); state.value = repo.snapshot(); draft.clear(); status.value = "Guardado" } catch (e: Exception) { status.value = userError(e) } }
-     }, { action.value = "" }, { repo.previewImport(it) }, reconciliationPreview = repo::previewReconciliation)
+     }
+     if (action.value == "fx") CurrencyConversionContent(state.value, draft, false, { _, _ -> }, submit)
+     else if (action.value.isNotEmpty()) F05Form(action.value, subject.value, state.value, draft, false, { status.value = it }, submit,
+      { action.value = "" }, { repo.previewImport(it) }, reconciliationPreview = repo::previewReconciliation)
     }
    }
   }
@@ -62,6 +65,39 @@ class F05UiTest {
  private fun saved() { ui.waitUntil(10000) { status.value == "Guardado" }; ui.waitForIdle() }
  private fun snapshot() = runBlocking { repo.snapshot() }
  private fun expense() { text("Monto/Importe", "15000"); text("Comercio", "Comercio genérico"); text("Categoría", "Alimentos") }
+
+ @Test fun currencyConversionRequiresAccountSelectionAndKeepsEachDirectionInNativeUnits() {
+  runBlocking {
+   repo.execute(F05Command.CreateAccount("setup-usd", "usd", "deposit-usd", "Cuenta USD", Currency.USD, "CASH", 10000L, "2026-01-01"))
+  }
+  val withUsd = snapshot()
+  ui.runOnIdle { state.value = withUsd }
+  open("fx")
+  ui.onNodeWithText("Confirmar conversión").assertDoesNotExist()
+  click("Seleccionar cuenta")
+  click("Cuenta de prueba")
+  click("Seleccionar cuenta")
+  click("Cuenta USD")
+  ui.onNodeWithText("Confirmar conversión").assertIsNotEnabled()
+  text("Tipo de cambio manual", "500")
+  text("Importe que sale", "10000")
+  ui.onNodeWithContentDescription("Importe que entra").assertTextContains("20.00")
+
+  click("Cuenta de prueba · CRC")
+  click("Cuenta USD")
+  click("Seleccionar cuenta")
+  click("Cuenta de prueba")
+  ui.onNodeWithText("Confirmar conversión").assertIsNotEnabled()
+  text("Importe que entra", "12500")
+  ui.onNodeWithContentDescription("Importe que sale").assertTextContains("25.00")
+  click("Confirmar conversión")
+  saved()
+  val transfer = snapshot().operations.single()
+  assertEquals("usd", transfer.accountId)
+  assertEquals("a", transfer.destinationId)
+  assertEquals(2500L, transfer.amountMinor)
+  assertEquals(1250000L, transfer.destinationMinor)
+ }
 
  @Test fun crossCurrencyTransferCalculatesEitherSideAndPostsBothNativeAmounts() {
   runBlocking {

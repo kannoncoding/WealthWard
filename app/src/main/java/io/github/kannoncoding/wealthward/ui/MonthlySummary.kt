@@ -2,6 +2,10 @@ package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import io.github.kannoncoding.wealthward.R
 import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -324,12 +328,16 @@ private fun BalanceCard(
     val dark = p.ink.luminance() > .5f
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.card)
-        .then(click).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val largeTitle = available && (dark || LocalUiSize.current == UiSize.LARGE)
+        .then(click).padding(horizontal = 16.dp, vertical = if (available) 14.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (available) 5.dp else 2.dp)) {
+        val uiSize = LocalUiSize.current
+        val titleSize = if (!available) 16f else if (uiSize == UiSize.LARGE) 42f / uiSize.fontScale else 32f
+        val titleLineHeight = if (!available) 20f else if (uiSize == UiSize.LARGE) 56f / uiSize.fontScale else 43f
         Text(title, color = p.cardInk, style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (available) FontWeight.Bold else FontWeight.Normal,
-            fontSize = if (largeTitle) 32.sp else 16.sp,
-            lineHeight = if (largeTitle) 38.sp else 20.sp)
+            fontFamily = if (available) summaryHeadlineFamily else MaterialTheme.typography.bodyMedium.fontFamily,
+            fontSize = titleSize.sp,
+            lineHeight = titleLineHeight.sp)
         if (available) Text(localized("Sobrante después de pagos y ahorros") + "  ›", color = p.cardInk.copy(alpha = .82f),
             fontStyle = FontStyle.Italic, fontSize = 13.sp, style = MaterialTheme.typography.bodySmall)
         if (!ready) Text("—", color = p.cardInk, style = MaterialTheme.typography.headlineSmall)
@@ -346,6 +354,12 @@ private fun BalanceCard(
         detail()
     }
 }
+
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val summaryHeadlineFamily = FontFamily(
+    Font(R.font.playfair_display_variable, weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(FontWeight.Bold.weight))),
+)
 
 @Composable
 private fun SummaryAction(label: String, onClick: () -> Unit) {

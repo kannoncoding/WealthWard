@@ -15,10 +15,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,7 +95,6 @@ internal fun f06Title(action:String) = mapOf("f06salary" to localized("Programar
 }
 
 private val financeSections get() = linkedMapOf(
- "calculator" to localized("Calculadora"),
  "sectionFinancialAccounts" to localized("Cuentas"),
  "sectionBills" to localized("Gastos Fijos y Suscripciones"),
  "sectionIncome" to localized("Ingresos Fijos"),
@@ -102,25 +103,23 @@ private val financeSections get() = linkedMapOf(
 )
 
 private val configSections get() = linkedMapOf(
- "sectionIncome" to localized("Ingresos"),
- "sectionBills" to localized("Gastos fijos y suscripciones"),
- "sectionDebt" to localized("Deudas y Préstamos"),
- "sectionMonthPlan" to localized("Plan del Mes"),
+ "sectionMonthPlan" to localized("Plan del mes"),
  "f06reminders" to localized("Recordatorios"),
- "sectionBackup" to localized("Respaldo y exportación"),
- "sectionAppearance" to localized("Configuración"),
+ "sectionBackup" to localized("Respaldo y exportar"),
+ "sectionCategories" to localized("Editar categorías"),
+ "sectionAppearance" to localized("Más opciones de configuración"),
 )
 internal fun configurationTitle(screen: String) = when (screen) {
  "sectionLanguage" -> "Idioma / Language"
  "sectionBillsEdit" -> localized("Editar gastos fijos y suscripciones")
- "sectionCategories" -> localized("Editar Categorías")
  else -> (financeSections[screen] ?: configSections[screen]).orEmpty()
 }
 
 @Composable internal fun FinanceMenu(open: (String, String) -> Unit) {
  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  MenuAction(localized("Calculadora"), primary = true, tall = true) { open("calculator", "") }
   financeSections.forEach { (route, title) ->
-   PlanFlowRow(title, minHeight = 64.dp) { open(route, "") }
+   MenuLink(title) { open(route, "") }
   }
  }
 }
@@ -148,7 +147,7 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
 @Composable internal fun ConfigurationMenu(open: (String,String) -> Unit) {
  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
   configSections.forEach { (id,label) ->
-   PlanFlowRow(label, minHeight = 64.dp) { open(id, "") }
+   MenuLink(label) { open(id, "") }
   }
  }
 }
@@ -196,13 +195,21 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
   }
   "sectionBills" -> MonthlyBills(month, changeMonth, plan, ledger, open)
   "sectionBillsEdit" -> {
-   val templates = plan.templates.filter { it.nature in billNatures }.groupBy { it.id }
-   if (templates.isEmpty()) Text(localized("Todavía no hay gastos fijos ni suscripciones."))
+   val templates = plan.monthlyBillRevisions(month)
    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    templates.values.forEach { versions ->
-     val item=versions.maxBy { it.version }
-     val detail = "${plannedMoney(item.minor, item.currency)} · ${item.frequency.billLabel()}"
-     PlanFlowRow(item.name, detail, minHeight = 64.dp) { open("f06template", item.id) }
+    if (templates.isEmpty()) {
+     Spacer(Modifier.height(64.dp))
+     Text(localized("No hay gastos fijos ni suscripciones para editar."), style = MaterialTheme.typography.bodyMedium)
+    }
+    templates.forEach { item ->
+     val state = when {
+      item.cancelled -> localized("Cancelada")
+      item.paused -> localized("Pausada")
+      else -> null
+     }
+     val detail = listOfNotNull(plannedMoney(item.minor, item.currency), item.frequency.billLabel(), state)
+      .joinToString(" · ")
+     MenuLink(item.name, detail = detail) { open("f06template", item.id) }
      if (ledger.accounts.any { it.id == item.suggestedAccountId && it.deleted }) {
       CompactRecordAction(localized("Vincular cuenta")) { open("f06template", item.id) }
      }
@@ -210,9 +217,9 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
       CompactRecordAction(localized("Aportar a reserva anual")) { open("f06purpose", item.id) }
      }
     }
+    Spacer(Modifier.height(if (templates.isEmpty()) 32.dp else 80.dp))
+    MenuAction(localized("Volver a {0}", displayOccurrenceMonth(month)), onClick = back)
    }
-   Spacer(Modifier.height(80.dp))
-   BillSectionAction(localized("Volver a {0}", displayOccurrenceMonth(month)), onClick = back)
   }
   "sectionDebt" -> {
    TermDebtCards(commitments, ledger, open) { debtId ->
@@ -278,7 +285,7 @@ private fun occurrenceActions(
  }
 }
 
-@Composable internal fun F06Form(action:String, subject:String, month:String, snapshot:F06Snapshot, ledger:F05Snapshot, draft:Drafts, busy:Boolean, onError:(String)->Unit, onSubmit:(F06Command)->Unit, onCancel:()->Unit, reviewPayment: Boolean = true) {
+@Composable internal fun F06Form(action:String, subject:String, month:String, snapshot:F06Snapshot, ledger:F05Snapshot, draft:Drafts, busy:Boolean, onError:(String)->Unit, onSubmit:(F06Command)->Unit, onCancel:()->Unit, reviewPayment: Boolean = true, editingBillForMonth: Boolean = false) {
  val f=Fields(draft,busy)
  val cash=ledger.accounts.filter { !it.archived && it.kind!="LIABILITY" }
  var command:(()->F06Command)?=null
@@ -351,7 +358,9 @@ private fun occurrenceActions(
    }
   }
   "f06template" -> {
-   val old=snapshot.templates.filter { it.id==subject }.maxByOrNull { it.version }
+   val latest = snapshot.templates.filter { it.id == subject }.maxByOrNull { it.version }
+   val old = if (editingBillForMonth) snapshot.billRevision(subject, month) else latest
+   if (editingBillForMonth && old == null) return
    var moreOptions by rememberSaveable(draft.scope) { mutableStateOf(false) }
    val natureDefault = old?.nature?.name ?: if (subject == "SUBSCRIPTION") "SUBSCRIPTION" else "FIXED"
    val nature = PlanNature.valueOf(f.value("nature", natureDefault))
@@ -451,7 +460,7 @@ private fun occurrenceActions(
     val percent=if(household && share=="PERCENT") f.required("percent",localized("porcentaje"),percentDefault) else null
     val fixed=if(household && share=="FIXED") f.amount("own",localized("parte propia"),ownDefault,allowZero=true) else null
     val own=if(total!=null) PlanningMath.ownShare(total,percent,fixed) else f.amount(default=amountDefault)
-    F06Command.SaveTemplate(draft.request(),RecurringTemplate(old?.id ?: draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },(old?.version ?: 0)+1,f.required("name",localized("nombre")),f.required("group",localized("grupo"),groupDefault),nature,own,Currency.valueOf(currency),effective.toString(),recurrence,day,second,requireNotNull(interval),account.ifBlank { null },purpose.ifBlank { null },paused,cancelled,total,percent,fixed,if(recurrence == Recurrence.ANNUAL) f.amount("contribution",localized("aporte mensual"),contributionDefault,allowZero=true) else 0,reason,category=f.value("category",categoryDefault).trim().ifBlank { null }), includePastFirstOccurrence = pastApproved)
+    F06Command.SaveTemplate(draft.request(),RecurringTemplate(old?.id ?: draft.get("entity").ifBlank { newId().also { draft.set("entity",it) } },(latest?.version ?: 0)+1,f.required("name",localized("nombre")),f.required("group",localized("grupo"),groupDefault),nature,own,Currency.valueOf(currency),effective.toString(),recurrence,day,second,requireNotNull(interval),account.ifBlank { null },purpose.ifBlank { null },paused,cancelled,total,percent,fixed,if(recurrence == Recurrence.ANNUAL) f.amount("contribution",localized("aporte mensual"),contributionDefault,allowZero=true) else 0,reason,category=f.value("category",categoryDefault).trim().ifBlank { null }), includePastFirstOccurrence = pastApproved)
    }
   }
   "f06pay", "f06confirm", "f06fund", "f06link" -> {
@@ -653,17 +662,52 @@ private fun Recurrence.billLabel() = when (this) {
  Recurrence.TWO_SLOTS -> localized("Dos fechas fijas cada mes")
 }
 
+private val planMenuPrimary = Color(0xFF00BFB7)
+private val planMenuLightSurface = Color(0xFFF8F3EA)
+private val planMenuLightLine = Color(0xFFD8C6B3)
+private val planMenuDarkLine = Color(0xFF49433C)
+
 @Composable
-private fun BillSectionAction(label: String, primary: Boolean = false, onClick: () -> Unit) {
+private fun MenuLink(label: String, edit: Boolean = false, detail: String? = null, onClick: () -> Unit) {
  val palette = LocalPalette.current
- val secondaryFill = if (palette.ink.luminance() > .5f) palette.panel else Color(0xFFF8F3EA)
+ val dark = palette.ink.luminance() > .5f
+ val fill = if (edit) {
+  if (dark) planMenuDarkLine else planMenuLightLine
+ } else palette.panel
+ val outline = if (edit) {
+  if (dark) Color(0xFFD4B577) else Color(0xFF88693A)
+ } else if (dark) Color(0xFF424242) else Color(0xFFB8A991)
+ val shape = RoundedCornerShape(12.dp)
+ Row(
+  Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).background(fill).border(1.dp, outline, shape)
+   .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 13.dp, vertical = 8.dp),
+  verticalAlignment = Alignment.CenterVertically,
+  horizontalArrangement = Arrangement.spacedBy(8.dp),
+ ) {
+  Column(Modifier.weight(1f)) {
+   Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = if (detail == null) 16.sp else 14.sp))
+   detail?.let {
+    Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+     color = if (dark) Color(0xFFC7BBA5) else Color(0xFF64594C))
+   }
+  }
+  Text("›", Modifier.clearAndSetSemantics { }, color = if (dark) Color(0xFFC7BBA5) else Color(0xFF655C4E),
+   style = MaterialTheme.typography.bodyLarge.copy(fontSize = (21 / LocalUiSize.current.fontScale).sp))
+ }
+}
+
+@Composable
+private fun MenuAction(label: String, primary: Boolean = false, tall: Boolean = false, onClick: () -> Unit) {
+ val palette = LocalPalette.current
+ val secondaryFill = if (palette.ink.luminance() > .5f) Color(0xFF252525) else planMenuLightSurface
  Box(
-  Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-   .background(if (primary) Turquoise else secondaryFill)
+  Modifier.fillMaxWidth().heightIn(min = if (tall) 64.dp else 48.dp).clip(RoundedCornerShape(12.dp))
+   .background(if (primary) planMenuPrimary else secondaryFill)
    .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
   contentAlignment = Alignment.Center,
  ) {
-  Text(label, style = MaterialTheme.typography.titleSmall, color = if (primary) Color(0xFF151515) else palette.ink)
+  Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp),
+   textAlign = TextAlign.Center, color = if (primary) Color(0xFF161616) else palette.ink)
  }
 }
 
@@ -679,51 +723,66 @@ private fun MonthlyBills(
  val period = YearMonth.parse(month)
  val bills = plan.occurrences.filter { it.nature in billNatures }
  val latestMonth = maxOf(YearMonth.now(BusinessTime.zone).toString(), bills.maxOfOrNull { it.nominalMonth }.orEmpty())
- val visible = bills.filter { it.nominalMonth == month }.sortedWith(compareBy({ it.dueDate }, { it.id }))
- var options by remember { mutableStateOf(false) }
- BillSectionAction(localized("Crear gasto o suscripción"), primary = true) { open("f06template", "") }
- val selectorFill = if (palette.ink.luminance() > .5f) palette.panel else Color(0xFFF8F3EA)
- val shape = RoundedCornerShape(12.dp)
- Row(
-  Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(shape).background(selectorFill)
-   .border(1.dp, palette.divider, shape).padding(horizontal = 4.dp),
-  verticalAlignment = Alignment.CenterVertically,
-  horizontalArrangement = Arrangement.SpaceBetween,
- ) {
-  TextButton(
-   onClick = { changeMonth(period.minusMonths(1).toString()) },
-   contentPadding = PaddingValues(horizontal = 8.dp),
+ val visible = plan.monthlyBillOccurrences(month)
+ val dark = palette.ink.luminance() > .5f
+ val muted = if (dark) Color(0xFFC7BBA5) else Color(0xFF64594C)
+ val gold = if (dark) Color(0xFFD4B577) else Color(0xFF88693A)
+ var options by rememberSaveable { mutableStateOf(false) }
+ val enlarged = LocalUiSize.current == UiSize.LARGE
+ val monthControl = MaterialTheme.typography.labelMedium.copy(fontSize = if (enlarged) 11.sp else 12.sp)
+ Column {
+  MenuAction(localized("Crear gasto o suscripción"), primary = true) { open("f06template", "") }
+  Spacer(Modifier.height(12.dp))
+  val selectorFill = if (dark) palette.panel else planMenuLightSurface
+  val shape = RoundedCornerShape(12.dp)
+  Row(
+   Modifier.fillMaxWidth().heightIn(min = 51.dp).clip(shape).background(selectorFill)
+    .border(1.dp, if (dark) planMenuDarkLine else planMenuLightLine, shape).padding(horizontal = 4.dp),
+   verticalAlignment = Alignment.CenterVertically,
+   horizontalArrangement = Arrangement.SpaceBetween,
   ) {
-   Text("‹ ${localized("Mes anterior")}", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+   TextButton(
+    onClick = { changeMonth(period.minusMonths(1).toString()) },
+    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+   ) {
+    Text("‹ ${localized("Mes anterior")}", style = monthControl, color = palette.ink, textAlign = TextAlign.Center)
+   }
+   Text(ledgerMonth(period), Modifier.weight(1.4f).padding(vertical = 4.dp), textAlign = TextAlign.Center,
+    style = MaterialTheme.typography.titleLarge.copy(fontSize = if (enlarged) 13.5.sp else 15.sp))
+   TextButton(
+    onClick = { changeMonth(period.plusMonths(1).toString()) },
+    enabled = month < latestMonth,
+    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+   ) {
+    Text("${localized("Mes siguiente")} ›", style = monthControl,
+     color = if (month < latestMonth) palette.ink else muted, textAlign = TextAlign.Center)
+   }
   }
-  Text(ledgerMonth(period), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall)
-  TextButton(
-   onClick = { changeMonth(period.plusMonths(1).toString()) },
-   enabled = month < latestMonth,
-   contentPadding = PaddingValues(horizontal = 8.dp),
-  ) {
-   Text("${localized("Mes siguiente")} ›", style = MaterialTheme.typography.labelSmall,
-    color = palette.ink.copy(alpha = if (month < latestMonth) 1f else .55f))
-  }
- }
- Box {
-  BillSectionAction(localized("Más opciones")) { options = true }
-  DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-   DropdownMenuItem(text = { Text(localized("Editar gastos fijos y suscripciones")) }, onClick = {
+  Spacer(Modifier.height(10.dp))
+  MenuAction(localized("Más opciones")) { options = !options }
+  if (options) {
+   Spacer(Modifier.height(8.dp))
+   MenuLink(localized("Editar gastos fijos y suscripciones"), edit = true) {
     options = false
     open("sectionBillsEdit", "")
-   })
+   }
   }
- }
- Spacer(Modifier.height(20.dp))
- Column {
-  Text(localized("Obligaciones del mes"), style = MaterialTheme.typography.titleSmall, color = palette.ink.copy(alpha = .75f))
+  Spacer(Modifier.height(if (options) 44.dp else 40.dp))
+  Text(localized("Obligaciones del mes"), style = MaterialTheme.typography.titleLarge.copy(
+   fontSize = if (enlarged) 15.sp else 16.sp,
+  ), color = muted)
+  Spacer(Modifier.height(4.dp))
   if (visible.isEmpty()) {
    Text(localized("No hay registros para este mes."), Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium)
   }
   visible.forEachIndexed { index, item ->
    key(item.id) {
-    if (index > 0) GoldClasp()
+    if (index > 0) Box(Modifier.fillMaxWidth().height(7.dp)) {
+     HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = gold.copy(alpha = .43f))
+     Box(Modifier.align(Alignment.Center).size(4.5.dp).rotate(45f).background(gold))
+    }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val pending = item.paymentPendingMinor
     val status = when {
@@ -732,14 +791,17 @@ private fun MonthlyBills(
      else -> localized("Pendiente")
     }
     Column(
-     Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 8.dp),
-     verticalArrangement = Arrangement.spacedBy(4.dp),
+     Modifier.fillMaxWidth().heightIn(min = 66.dp).clickable(role = Role.Button) { expanded = !expanded }
+      .padding(top = 7.dp, bottom = 6.dp),
+     verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+     val titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 21.sp)
      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text(item.displayName(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-      Text(plannedMoney(item.paymentTotalMinor, item.currency), style = MaterialTheme.typography.titleMedium)
+      Text(item.displayName(), Modifier.weight(1f), style = titleStyle)
+      Text(plannedMoney(item.paymentTotalMinor, item.currency), style = titleStyle)
      }
-     Text(status, style = MaterialTheme.typography.labelLarge, color = if (pending == 0L) palette.ink else palette.orange.text)
+     Text(status, style = MaterialTheme.typography.labelLarge.copy(fontSize = if (enlarged) 13.5.sp else 14.sp),
+      color = if (pending == 0L) palette.ink else gold)
     }
     if (expanded) {
      if (pending > 0L) RecordActionGrid(occurrenceActions(item, open))
@@ -748,6 +810,23 @@ private fun MonthlyBills(
    }
   }
  }
+}
+
+private fun F06Snapshot.monthlyBillOccurrences(month: String) =
+ occurrences.filter { it.nature in billNatures && it.nominalMonth == month }
+  .sortedWith(compareBy({ it.dueDate }, { it.id }))
+
+internal fun F06Snapshot.billRevision(id: String, month: String): RecurringTemplate? =
+ templates.filter { it.id == id && it.effectiveMonth <= month }
+  .maxWithOrNull(compareBy<RecurringTemplate> { it.effectiveMonth }.thenBy { it.version })
+  ?.takeIf { it.nature in billNatures }
+
+private fun F06Snapshot.monthlyBillRevisions(month: String): List<RecurringTemplate> {
+ val scheduled = monthlyBillOccurrences(month).mapTo(linkedSetOf()) { it.templateId }
+ val inactive = templates.map { it.id }.distinct()
+  .mapNotNull { billRevision(it, month) }
+  .filter { it.paused || it.cancelled }
+ return (scheduled.mapNotNull { billRevision(it, month) } + inactive).distinctBy { it.id }
 }
 
 @Composable

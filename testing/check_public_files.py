@@ -61,6 +61,8 @@ app/src/main/res/drawable/ic_account_month_arrows.xml
 app/src/main/res/values-v31/themes.xml
 app/src/main/res/font/inter_variable.ttf
 app/src/main/res/raw/inter_license.txt
+app/src/main/res/font/playfair_display_variable.ttf
+app/src/main/res/raw/playfair_display_license.txt
 app/src/test/java/io/github/kannoncoding/wealthward/ui/AccountMonthTest.kt
 docs/monthly-rollover.md
 app/src/main/java/io/github/kannoncoding/wealthward/data/F10Repository.kt
@@ -153,6 +155,8 @@ BINARY_SHA256 = {
         "19f73e7a59543148c9e04b0090465f20e53150835570f8bc89d970fc56e97f90",
     "app/src/main/res/font/inter_variable.ttf":
         "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf",
+    "app/src/main/res/font/playfair_display_variable.ttf":
+        "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
     "gradle/wrapper/gradle-wrapper.jar":
         "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7",
 }
