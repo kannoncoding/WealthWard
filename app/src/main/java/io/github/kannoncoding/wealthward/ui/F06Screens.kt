@@ -5,10 +5,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,15 +21,24 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import io.github.kannoncoding.wealthward.BuildConfig
+import io.github.kannoncoding.wealthward.R
+import androidx.compose.ui.graphics.ImageBitmap
 import io.github.kannoncoding.wealthward.domain.*
 import java.time.LocalDate
 import java.time.YearMonth
@@ -102,12 +113,15 @@ private val financeSections get() = linkedMapOf(
  "sectionDebt" to localized("Deudas y Préstamos"),
 )
 
+internal const val ABOUT_CONFIGURATION = "sectionAbout"
+
 private val configSections get() = linkedMapOf(
  "sectionMonthPlan" to localized("Plan del mes"),
  "f06reminders" to localized("Recordatorios"),
  "sectionBackup" to localized("Respaldo y exportar"),
  "sectionCategories" to localized("Editar categorías"),
  "sectionAppearance" to localized("Más opciones de configuración"),
+ ABOUT_CONFIGURATION to localized("Acerca de"),
 )
 internal fun configurationTitle(screen: String) = when (screen) {
  "sectionLanguage" -> "Idioma / Language"
@@ -149,6 +163,40 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
   configSections.forEach { (id,label) ->
    MenuLink(label) { open(id, "") }
   }
+ }
+}
+
+@Composable
+internal fun AboutConfiguration(back: () -> Unit) {
+ val palette = LocalPalette.current
+ val versionColor = if (palette.ink.luminance() > .5f) Color(0xFFBFB6A6) else Color(0xFF655C4E)
+ val catArt = ImageBitmap.imageResource(R.drawable.cat_launch_art)
+ val catLogo = remember(catArt) {
+  // The approved logo crops the original 933 × 1686 launch illustration.
+  BitmapPainter(catArt, srcOffset = IntOffset(160, 435), srcSize = IntSize(615, 685))
+ }
+
+ Column(
+  Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+  horizontalAlignment = Alignment.CenterHorizontally,
+ ) {
+  Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+   IconButton(onClick = back) {
+    Icon(painterResource(R.drawable.ic_calculator_back), contentDescription = localized("Volver"),
+     modifier = Modifier.size(18.dp), tint = palette.ink)
+   }
+   Text(configurationTitle(ABOUT_CONFIGURATION),
+    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, lineHeight = 29.sp))
+  }
+  Spacer(Modifier.height(66.dp))
+  Image(painterResource(R.drawable.wealthward_logo), contentDescription = "WealthWard",
+   modifier = Modifier.size(148.dp), contentScale = ContentScale.Fit)
+  Spacer(Modifier.height(20.dp))
+  Text(localized("Versión {0}", BuildConfig.VERSION_NAME), color = versionColor,
+   style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+  Spacer(Modifier.height(45.dp))
+  Image(catLogo, contentDescription = "CAT Coding Adaptations Technologies",
+   modifier = Modifier.size(112.dp), contentScale = ContentScale.Fit)
  }
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +27,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -192,23 +195,25 @@ internal fun MonthlySummary(
         }
     }
     if (!firstAccount || hasObligations) {
-        GoldClasp()
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open("upcoming", "") },
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        UpcomingClasps()
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = localized("Ver todos")) { open("upcoming", "") },
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(localized("Próximamente"), style = MaterialTheme.typography.titleLarge, fontSize = 19.sp,
-                    lineHeight = 24.sp, modifier = Modifier.weight(1f))
-                if (thisMonth.isNotEmpty()) Text(localized("Ver todos"), color = palette.accent, style = MaterialTheme.typography.labelMedium)
-            }
-            if (preview.isEmpty()) Text(localized("Sin pagos pendientes"), style = MaterialTheme.typography.bodyMedium)
+            Text(localized("Próximamente"), style = MaterialTheme.typography.titleLarge,
+                fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f, fill = false))
+            Icon(painterResource(R.drawable.ic_calculator_next), contentDescription = null,
+                modifier = Modifier.size(18.dp), tint = palette.insetAccent)
         }
+        if (preview.isEmpty()) Text(localized("Sin pagos pendientes"), style = MaterialTheme.typography.bodyMedium)
         preview.forEachIndexed { index, due ->
-            if (index > 0) GoldClasp()
+            if (index > 0) HorizontalDivider(color = palette.divider)
             UpcomingPaymentRow(due, month, today, onClick = due.paymentRoute()?.let { (route, argument) -> { open(route, argument) } })
         }
-        GoldClasp()
+        UpcomingClasps()
         val savingsTotal = currencies.mapNotNull { currency ->
             activeSavings.filter { it.goal.currency == currency }.sumOf { BigDecimal.valueOf(it.fundedMinor, 2) }
                 .takeIf { it.signum() > 0 }?.let { ledgerAmount(it, currency) }
@@ -293,6 +298,34 @@ private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, d
             Text(value, Modifier.weight(1f, fill = false), color = palette.insetAccent,
                 textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge)
             Text("›", color = palette.insetAccent, fontSize = 20.sp)
+        }
+    }
+}
+
+@Composable
+private fun UpcomingClasps() {
+    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+        val gold = Color(0xFFAF8A49)
+        val gutter = 8.dp.toPx()
+        val available = size.width - gutter * 2
+        val outer = available / 3.38f
+        val middle = available - 2 * outer
+        val y = center.y
+        var start = 0f
+        for ((index, width) in listOf(outer, middle, outer).withIndex()) {
+            val x = start + width / 2
+            val radius = (if (index == 1) 4.5.dp else 2.5.dp).toPx()
+            val gap = radius + 5.dp.toPx()
+            drawLine(gold, Offset(start, y), Offset(x - gap, y), strokeWidth = 1.dp.toPx())
+            drawLine(gold, Offset(x + gap, y), Offset(start + width, y), strokeWidth = 1.dp.toPx())
+            drawPath(Path().apply {
+                moveTo(x, y - radius)
+                lineTo(x + radius, y)
+                lineTo(x, y + radius)
+                lineTo(x - radius, y)
+                close()
+            }, gold, style = Stroke(width = 1.dp.toPx()))
+            start += width + gutter
         }
     }
 }

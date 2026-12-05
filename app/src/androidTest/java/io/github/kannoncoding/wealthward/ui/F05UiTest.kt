@@ -186,6 +186,28 @@ class F05UiTest {
   assertEquals(1, snapshot().operations.size)
  }
 
+ @Test fun incomeCategoryPickerSelectsAndSavesAnExistingCategory() {
+  val category = "Ingreso mensual"
+  runBlocking {
+   repo.execute(F05Command.Record("seed-income", "a", "INCOME", 10000, "2026-01-02", "Ingreso inicial", category))
+  }
+  ui.runOnIdle { state.value = snapshot() }
+  open("income")
+  text("Monto/Importe", "125")
+  text("Origen del ingreso", "Ingreso nuevo")
+
+  val picker = ui.onNodeWithContentDescription("Elegir categoría para Categoría")
+  val option = ui.onNode(hasText(category) and hasAnyAncestor(isPopup()))
+  picker.performScrollTo().performClick()
+  option.performClick()
+  ui.onNodeWithContentDescription("Categoría").assertTextContains(category)
+
+  picker.performClick()
+  option.assertIsSelected().performClick()
+  click("Guardar"); saved()
+  assertEquals(category, snapshot().operations.single { it.merchant == "Ingreso nuevo" }.category)
+ }
+
  @Test fun t01T02T04AndT17ThroughProductionForms() {
   open("reserve")
   text("Nombre del propósito", "Reserva general")

@@ -548,7 +548,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val conversionHome = screen == "fx" || screen == "conversionReceipt"
   val compactWorkspace = movementHome || savingsHome || conversionHome
   val billsOverview = screen == "sectionBills"
-  val revisedMenuLayout = compactMenuHome || billsOverview
+  val aboutConfiguration = screen == ABOUT_CONFIGURATION
+  val revisedMenuLayout = compactMenuHome || billsOverview || aboutConfiguration
   val background = if (cardPaymentActive) SolidColor(CardPaymentBackground) else if (nextPeriodActive || debtArchiveActive) SolidColor(DebtReviewBackground) else if (calculatorActive) {
    val calculatorBackground = if (screenDark) Color(0xFF151515) else Color(0xFFEEE3CC)
    SolidColor(calculatorBackground)
@@ -590,6 +591,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         { open("calculatorSelection", it.name) }, { calculatorDarkOverride = !screenDark })
       }
      }
+    } else if (aboutConfiguration) {
+     AboutConfiguration(::back)
     } else Column(
      Modifier.widthIn(max = 800.dp).fillMaxWidth().verticalScroll(scroll).imePadding()
       .padding(horizontal = if (compactWorkspace) 18.dp else if (revisedMenuLayout) 16.dp else 16.dp * uiSize.spacingScale,
