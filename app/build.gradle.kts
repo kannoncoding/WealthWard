@@ -6,8 +6,8 @@ android {
   applicationId = "io.github.kannoncoding.wealthward"
   minSdk = 26
   targetSdk = 37
-  versionCode = 27
-  versionName = "4.4"
+  versionCode = 28
+  versionName = "4.5"
   testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
  }
  buildTypes { debug { applicationIdSuffix = ".dev"; versionNameSuffix = "-dev" }; release { isMinifyEnabled = false } }

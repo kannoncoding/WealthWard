@@ -1,9 +1,11 @@
 package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import io.github.kannoncoding.wealthward.domain.Currency
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +50,33 @@ class CalculatorUiTest {
         ui.onNodeWithText("10,00").assertIsDisplayed()
         ui.onNodeWithText("0,00").assertIsDisplayed()
         ui.onNodeWithText("Visa CRC").assertIsOff()
+    }
+
+    @Test fun otherExpensesSelectAllOnFinishAndKeepDraftWhenEditing() {
+        show(CalculatorMode.OTHER, dark = true)
+        ui.onNodeWithText("Finalizar lista").assertIsNotEnabled()
+        ui.onNodeWithText("USD").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("Gasto 1 · Nombre").performTextReplacement("Transporte")
+        ui.onNodeWithContentDescription("Gasto 1 · Monto (US$)").performTextReplacement("12,50")
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Agregar otro gasto"))
+        ui.onNodeWithText("Agregar otro gasto").performClick()
+        ui.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Gasto 2 · Nombre"))
+        ui.onNodeWithContentDescription("Gasto 2 · Nombre").performTextReplacement("Comida")
+        ui.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Gasto 2 · Monto (US$)"))
+        ui.onNodeWithContentDescription("Gasto 2 · Monto (US$)").performTextReplacement("7.25")
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Finalizar lista"))
+        ui.onNodeWithText("Finalizar lista").performClick()
+
+        ui.onNodeWithText("US$19,75").assertIsDisplayed()
+        ui.onNodeWithText("2 de 2 incluidos").assertIsDisplayed()
+        ui.onNodeWithText("Transporte").assertIsOn()
+        ui.onNodeWithText("Comida").assertIsOn().performClick().assertIsOff()
+        ui.onNodeWithText("1 de 2 incluidos").assertIsDisplayed()
+        ui.onNodeWithText("Editar gastos").performClick()
+
+        ui.onNodeWithText("USD").assertIsSelected()
+        ui.onNodeWithText("Transporte").assertIsDisplayed()
+        ui.onNodeWithText("12,50").assertIsDisplayed()
     }
 
     private fun show(mode: CalculatorMode, dark: Boolean) {

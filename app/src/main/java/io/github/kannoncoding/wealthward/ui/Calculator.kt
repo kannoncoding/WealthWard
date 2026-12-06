@@ -1,5 +1,6 @@
 package io.github.kannoncoding.wealthward.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,30 +8,38 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +57,7 @@ internal enum class CalculatorMode(val label: String, val detail: String, val gr
     EXPENSES("Calcular Gastos y Apps", "Gastos y suscripciones del mes", CalculatorGroup.EXPENSES),
     DEBTS("Calcular Deudas", "Cuotas, saldos de préstamos y tarjetas", CalculatorGroup.DEBTS),
     SAVINGS("Calcular Ahorros", "Reservas y metas de ahorro", CalculatorGroup.SAVINGS),
+    OTHER("Calcular «Otros»", "Gastos de una lista personalizada"),
 }
 
 private val calculatorIvory = Color(0xFFFFF5DF)
@@ -128,6 +138,10 @@ internal fun CalculatorScreen(
     onMode: (CalculatorMode) -> Unit,
     onToggleAppearance: () -> Unit,
 ) {
+    if (mode == CalculatorMode.OTHER) {
+        key(month) { OtherCalculatorScreen(isDark, onBack, onToggleAppearance) }
+        return
+    }
     val p = LocalPalette.current
     Column(Modifier.fillMaxSize().background(p.base)) {
         Row(
@@ -182,6 +196,288 @@ private fun CalculatorMenu(month: String, onMode: (CalculatorMode) -> Unit) {
         item {
             CalculatorText(localized(calculatorNote), 12, calculatorMuted(), Modifier.padding(top = 15.dp))
         }
+    }
+}
+
+private data class OtherExpenseDraft(val id: Int, val name: String = "", val amount: String = "") {
+    val minor get() = otherCalculatorMinor(amount)
+    val empty get() = name.isBlank() && amount.isBlank()
+}
+
+private val otherExpenseSaver = listSaver<List<OtherExpenseDraft>, Any>(
+    save = { rows -> rows.flatMap { listOf(it.id, it.name, it.amount) } },
+    restore = { entries ->
+        entries.chunked(3).map { OtherExpenseDraft(it[0] as Int, it[1] as String, it[2] as String) }
+    },
+)
+
+private val otherCalculatorAmount = Regex("[0-9]+(?:[.,][0-9]{1,2})?")
+
+internal fun otherCalculatorMinor(amount: String): BigInteger? {
+    val value = amount.trim()
+    if (!otherCalculatorAmount.matches(value)) return null
+    return BigDecimal(value.replace(',', '.')).movePointRight(2).toBigIntegerExact()
+        .takeIf { it.signum() > 0 }
+}
+
+private val Currency.calculatorSymbol get() = if (this == Currency.CRC) "₡" else "US$"
+
+private fun Currency.otherCalculatorNumber(amount: BigInteger): String =
+    ledgerAmount(BigDecimal(amount, 2), this)
+
+@Composable
+private fun OtherCalculatorScreen(dark: Boolean, onBack: () -> Unit, toggleAppearance: () -> Unit) {
+    val p = LocalPalette.current
+    val focusManager = LocalFocusManager.current
+    var draft by rememberSaveable(stateSaver = otherExpenseSaver) {
+        mutableStateOf<List<OtherExpenseDraft>>(listOf(OtherExpenseDraft(0)))
+    }
+    var nextId by rememberSaveable { mutableIntStateOf(1) }
+    var currencyName by rememberSaveable { mutableStateOf(Currency.CRC.name) }
+    var result by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable { mutableStateOf(arrayListOf<Int>()) }
+    val currency = Currency.valueOf(currencyName)
+    val entered = draft.filterNot { it.empty }
+    val canFinish = entered.isNotEmpty() && entered.all { it.name.isNotBlank() && it.minor != null }
+    val back = { if (result) result = false else onBack() }
+    BackHandler(enabled = result, onBack = back)
+
+    Column(Modifier.fillMaxSize().background(p.base).imePadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 4.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            CalculatorIconButton(R.drawable.ic_calculator_back, localized("Volver"), back)
+            CalculatorText(localized("Calcular «Otros»"), 22, p.ink, Modifier.weight(1f), FontWeight.Bold)
+            CalculatorIconButton(
+                if (dark) R.drawable.ic_calculator_sun else R.drawable.ic_calculator_moon,
+                localized(if (dark) "Ver Claro" else "Ver Oscuro"),
+                toggleAppearance,
+            )
+        }
+        if (result) {
+            OtherCalculatorResult(currency, entered, selection.toSet(), dark, onEdit = { result = false }) { id, checked ->
+                selection = ArrayList(if (checked) selection + id else selection - id)
+            }
+        } else {
+            OtherCalculatorForm(
+                currency = currency,
+                draft = draft,
+                canFinish = canFinish,
+                onCurrency = { currencyName = it.name },
+                onChange = { changed -> draft = draft.map { if (it.id == changed.id) changed else it } },
+                onAdd = { draft = draft + OtherExpenseDraft(nextId++) },
+                onRemove = { id -> draft = draft.filterNot { it.id == id } },
+                onFinish = {
+                    focusManager.clearFocus()
+                    draft = entered
+                    selection = ArrayList(entered.map { it.id })
+                    result = true
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtherCalculatorForm(
+    currency: Currency,
+    draft: List<OtherExpenseDraft>,
+    canFinish: Boolean,
+    onCurrency: (Currency) -> Unit,
+    onChange: (OtherExpenseDraft) -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (Int) -> Unit,
+    onFinish: () -> Unit,
+) {
+    val p = LocalPalette.current
+    LazyColumn(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CalculatorText(localized("MONEDA DE LA LISTA · {0}", currency.name), 11, p.accent, weight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Currency.entries.forEach { choice ->
+                        val selected = currency == choice
+                        val label = if (choice == Currency.CRC) "CRC · Colones costarricenses" else "USD · Dólares estadounidenses"
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 44.dp)
+                                .calculatorPanel(12, p.panel, if (selected) p.accent else p.divider)
+                                .selectable(selected, role = Role.RadioButton) { onCurrency(choice) }
+                                .semantics { contentDescription = localized(label) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CalculatorText(choice.name, 13, if (selected) p.accent else p.ink, weight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+        itemsIndexed(draft, key = { _, row -> row.id }) { index, row ->
+            val title = localized("Gasto {0}", index + 1)
+            val name = localized("Nombre")
+            val amount = localized("Monto ({0})", currency.calculatorSymbol)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CalculatorText(title, 14, p.ink, Modifier.weight(1f), FontWeight.SemiBold)
+                    if (draft.size > 1) {
+                        Box(
+                            Modifier.size(44.dp)
+                                .clickable(role = Role.Button) { onRemove(row.id) }
+                                .semantics { contentDescription = localized("Eliminar gasto {0}", index + 1) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CalculatorText("×", 20, calculatorMuted())
+                        }
+                    }
+                }
+                OtherCalculatorField(name, title, row.name, onValueChange = { onChange(row.copy(name = it)) })
+                OtherCalculatorField(amount, title, row.amount, numeric = true, onValueChange = { onChange(row.copy(amount = it)) })
+                if (row.amount.isNotBlank() && row.minor == null) {
+                    CalculatorText(localized("Ingresa un monto mayor a cero con hasta dos decimales."), 12, p.red.text)
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OtherCalculatorAction(localized("Agregar otro gasto"), onAdd)
+                OtherCalculatorAction(localized("Finalizar lista"), onFinish, primary = true, enabled = canFinish)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtherCalculatorField(
+    label: String,
+    rowLabel: String,
+    value: String,
+    numeric: Boolean = false,
+    onValueChange: (String) -> Unit,
+) {
+    val p = LocalPalette.current
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+            .calculatorPanel(12, p.panel, p.divider)
+            .semantics { contentDescription = "$rowLabel · $label" },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
+        singleLine = true,
+        cursorBrush = SolidColor(p.accent),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text,
+            imeAction = ImeAction.Next,
+        ),
+        decorationBox = { input ->
+            Column(
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            ) {
+                CalculatorText(label, 11, calculatorMuted())
+                input()
+            }
+        },
+    )
+}
+
+@Composable
+private fun OtherCalculatorResult(
+    currency: Currency,
+    rows: List<OtherExpenseDraft>,
+    selection: Set<Int>,
+    dark: Boolean,
+    onEdit: () -> Unit,
+    onSelect: (Int, Boolean) -> Unit,
+) {
+    val p = LocalPalette.current
+    val selected = rows.filter { it.id in selection }.map { it.name.trim() to requireNotNull(it.minor) }
+    val total = selected.fold(BigInteger.ZERO) { sum, (_, amount) -> sum + amount }
+    val download = rememberCalculatorImageDownload(currency, selected, dark)
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().calculatorPanel(16, calculatorIvory, Color(0xFFD3BD91)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CalculatorText(localized("Total seleccionado"), 16, calculatorInk, weight = FontWeight.Bold)
+            HorizontalDivider(color = Color(0xFFE0CDA6))
+            Row(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    CalculatorText(localized(if (currency == Currency.CRC) "CRC · Colones" else "USD · Dólares"),
+                        11, calculatorTeal, weight = FontWeight.Bold)
+                    CalculatorText(currency.otherCalculatorNumber(total), 32, calculatorInk, weight = FontWeight.Bold)
+                }
+                CalculatorText(localized("{0} de {1} incluidos", selected.size, rows.size), 12, Color(0xFF5F574B))
+            }
+        }
+        LazyColumn(
+            Modifier.weight(1f, fill = false).fillMaxWidth(),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CalculatorText(localized("Gastos de la lista"), 16, p.ink, weight = FontWeight.Bold)
+                    CalculatorText(localized("Marca los gastos que quieres incluir en el total."), 12, calculatorMuted())
+                }
+            }
+            items(rows, key = { it.id }) { row ->
+                val checked = row.id in selection
+                val fill = when {
+                    !checked -> p.panel
+                    dark -> p.green.background
+                    else -> Color(0xFFD2E3DC)
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .calculatorPanel(14, fill, if (checked) p.accent else p.divider)
+                        .toggleable(checked, role = Role.Checkbox) { onSelect(row.id, it) }
+                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(24.dp).calculatorPanel(7, if (checked) p.accent else p.panel,
+                            if (checked) p.accent else p.actionOutline),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (checked) CalculatorCheck(if (dark) calculatorInk else calculatorIvory)
+                    }
+                    CalculatorText(row.name.trim(), 14, p.ink, Modifier.weight(1f), FontWeight.SemiBold)
+                    CalculatorText(currency.otherCalculatorNumber(requireNotNull(row.minor)), 13, p.ink,
+                        Modifier.widthIn(max = 126.dp), FontWeight.SemiBold, TextAlign.End)
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OtherCalculatorAction(localized("Descargar imagen del cálculo"), download, primary = true,
+                enabled = selected.isNotEmpty())
+            OtherCalculatorAction(localized("Editar gastos"), onEdit)
+        }
+    }
+}
+
+@Composable
+private fun OtherCalculatorAction(label: String, action: () -> Unit, primary: Boolean = false, enabled: Boolean = true) {
+    val p = LocalPalette.current
+    val dark = p.base == calculatorInk
+    val fill = if (primary && enabled) p.accent else p.panel
+    val ink = if (primary && enabled) {
+        if (dark) calculatorInk else calculatorIvory
+    } else p.ink
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).calculatorPanel(12, fill, if (primary && enabled) fill else p.divider)
+            .clickable(enabled = enabled, role = Role.Button, onClick = action).padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CalculatorText(label, 14, ink.copy(alpha = if (enabled) 1f else .55f), weight = FontWeight.SemiBold, align = TextAlign.Center)
     }
 }
 

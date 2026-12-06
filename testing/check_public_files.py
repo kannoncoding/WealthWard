@@ -28,6 +28,7 @@ app/src/main/res/drawable-xxhdpi/ic_ww_movement_registrar_ingreso.png
 app/src/main/res/drawable-xxhdpi/ic_ww_movement_retirar_efectivo.png
 app/src/main/res/drawable-xxhdpi/ic_ww_movement_transferir.png
 app/src/main/java/io/github/kannoncoding/wealthward/ui/Calculator.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/CalculatorImage.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/CreditPurchaseRecurringLink.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/CalculatorUiTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/CalculatorData.kt

@@ -13,6 +13,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalculatorTest {
+    @Test fun customAmountsUseExactMinorUnitsAndAcceptBothDecimalSeparators() {
+        assertEquals(BigInteger.valueOf(1250), otherCalculatorMinor("12,50"))
+        assertEquals(BigInteger.valueOf(725), otherCalculatorMinor("7.25"))
+        assertEquals(BigInteger("922337203685477580871"), otherCalculatorMinor("9223372036854775808,71"))
+        assertNull(otherCalculatorMinor("0"))
+        assertNull(otherCalculatorMinor("-1"))
+        assertNull(otherCalculatorMinor("1.234"))
+    }
+
     @Test fun cardDebtsUseVisiblePostedBalancesOnceInTheirOwnCurrency() {
         val crc = card("crc", Currency.CRC, -15000000)
         val usd = card("usd", Currency.USD, -7500).copy(heldMinor = 2500)
