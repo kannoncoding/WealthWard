@@ -347,6 +347,7 @@ internal val englishCatalog = mapOf(
     "Descargar imagen del cálculo" to "Download calculation image",
     "Editar gastos" to "Edit expenses",
     "Cálculo de otros gastos" to "Other expense calculation",
+    "CRC · Colones   /   USD · Dólares" to "CRC · Colones   /   USD · Dollars",
     "Imagen guardada en Descargas" to "Image saved to Downloads",
     "Imagen guardada" to "Image saved",
     "No se pudo guardar la imagen" to "Could not save the image",

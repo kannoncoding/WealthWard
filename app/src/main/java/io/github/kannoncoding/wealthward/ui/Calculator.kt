@@ -159,7 +159,7 @@ internal fun CalculatorScreen(
         }
         if (mode == null) CalculatorMenu(month, onMode)
         else key(mode, month) {
-            CalculatorSelection(mode, items.filter { mode.group == null || it.group == mode.group }, ready)
+            CalculatorSelection(mode, items.filter { mode.group == null || it.group == mode.group }, ready, isDark)
         }
     }
 }
@@ -344,8 +344,8 @@ private fun OtherCalculatorForm(
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OtherCalculatorAction(localized("Agregar otro gasto"), onAdd)
-                OtherCalculatorAction(localized("Finalizar lista"), onFinish, primary = true, enabled = canFinish)
+                CalculatorAction(localized("Agregar otro gasto"), onAdd)
+                CalculatorAction(localized("Finalizar lista"), onFinish, primary = true, enabled = canFinish)
             }
         }
     }
@@ -457,15 +457,15 @@ private fun OtherCalculatorResult(
             }
         }
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OtherCalculatorAction(localized("Descargar imagen del cálculo"), download, primary = true,
+            CalculatorAction(localized("Descargar imagen del cálculo"), download, primary = true,
                 enabled = selected.isNotEmpty())
-            OtherCalculatorAction(localized("Editar gastos"), onEdit)
+            CalculatorAction(localized("Editar gastos"), onEdit)
         }
     }
 }
 
 @Composable
-private fun OtherCalculatorAction(label: String, action: () -> Unit, primary: Boolean = false, enabled: Boolean = true) {
+private fun CalculatorAction(label: String, action: () -> Unit, primary: Boolean = false, enabled: Boolean = true) {
     val p = LocalPalette.current
     val dark = p.base == calculatorInk
     val fill = if (primary && enabled) p.accent else p.panel
@@ -482,20 +482,26 @@ private fun OtherCalculatorAction(label: String, action: () -> Unit, primary: Bo
 }
 
 @Composable
-private fun CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem>, ready: Boolean) {
+private fun ColumnScope.CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem>, ready: Boolean, dark: Boolean) {
     var checked by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var alternate by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val selected = checked.toSet()
     val alternatives = alternate.toSet()
-    CalculatorTotals(calculatorTotal(items, selected, alternatives), clear = {
+    val totals = calculatorTotal(items, selected, alternatives)
+    val visibleGroups = mode.group?.let(::listOf)
+        ?: listOf(CalculatorGroup.DEBTS, CalculatorGroup.EXPENSES, CalculatorGroup.SAVINGS)
+    val groups = items.groupBy { it.group }
+    val selectedRows = if (ready) visibleGroups.flatMap { groups[it].orEmpty() }
+        .filter { it.id in selected }.distinctBy { it.id } else emptyList()
+    val download = rememberCalculatorImageDownload(mode, selectedRows, alternatives, totals, dark)
+    CalculatorTotals(totals, clear = {
         checked = arrayListOf()
         alternate = arrayListOf()
     })
-    val groups = items.groupBy { it.group }
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 10.dp),
     ) {
         if (mode == CalculatorMode.ALL) {
             item(key = "all-categories") {
@@ -508,8 +514,6 @@ private fun CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem
                 )
             }
         }
-        val visibleGroups = mode.group?.let(::listOf)
-            ?: listOf(CalculatorGroup.DEBTS, CalculatorGroup.EXPENSES, CalculatorGroup.SAVINGS)
         visibleGroups.forEachIndexed { index, group ->
             val rows = groups[group].orEmpty()
             item(key = group.name) {
@@ -533,6 +537,10 @@ private fun CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem
         item {
             CalculatorText(localized(calculatorNote), 12, calculatorMuted(), Modifier.padding(top = 6.dp, bottom = 8.dp))
         }
+    }
+    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        CalculatorAction(localized("Descargar imagen del cálculo"), download, primary = true,
+            enabled = selectedRows.isNotEmpty())
     }
 }
 

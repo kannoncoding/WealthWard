@@ -1,5 +1,9 @@
 package io.github.kannoncoding.wealthward.ui
 
+import android.content.ContentUris
+import android.net.Uri
+import android.provider.BaseColumns
+import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -14,7 +18,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kannoncoding.wealthward.domain.Currency
+import java.io.DataInputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -50,6 +58,45 @@ class CalculatorUiTest {
         ui.onNodeWithText("10,00").assertIsDisplayed()
         ui.onNodeWithText("0,00").assertIsDisplayed()
         ui.onNodeWithText("Visa CRC").assertIsOff()
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun calculateAllDownloadsSelectedCurrenciesAsPng() {
+        val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        fun exportedImages(): Set<Uri> =
+            resolver.query(
+                downloads,
+                arrayOf(BaseColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
+                arrayOf("WealthWard-calculo-%.png"),
+                null,
+            )?.use { cursor ->
+                buildSet {
+                    while (cursor.moveToNext()) add(ContentUris.withAppendedId(downloads, cursor.getLong(0)))
+                }
+            }.orEmpty()
+
+        val before = exportedImages()
+        show(CalculatorMode.ALL, dark = true)
+        val download = ui.onNodeWithText("Descargar imagen del cálculo")
+        download.assertIsNotEnabled().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Seleccionar todo · Todas las categorías").performClick()
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Saldo pendiente"))
+        ui.onNodeWithText("Saldo pendiente").performClick().assertIsSelected()
+        download.assertIsDisplayed().performClick()
+
+        try {
+            ui.waitUntil(timeoutMillis = 10_000) { (exportedImages() - before).isNotEmpty() }
+            val uri = (exportedImages() - before).single()
+            val signature = ByteArray(8)
+            DataInputStream(requireNotNull(resolver.openInputStream(uri))).use {
+                it.readFully(signature)
+            }
+            assertArrayEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A), signature)
+        } finally {
+            (exportedImages() - before).forEach { resolver.delete(it, null, null) }
+        }
     }
 
     @Test fun otherExpensesSelectAllOnFinishAndKeepDraftWhenEditing() {

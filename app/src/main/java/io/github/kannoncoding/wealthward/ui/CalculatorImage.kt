@@ -45,6 +45,65 @@ internal fun rememberCalculatorImageDownload(
     currency: Currency,
     selected: List<Pair<String, BigInteger>>,
     dark: Boolean,
+): () -> Unit = rememberCalculatorImageDownload {
+    if (selected.isEmpty()) null else CalculatorImage(
+        title = localized("Cálculo de otros gastos"),
+        currency = calculatorImageCurrencyLabel(currency),
+        entries = selected.map { (name, value) -> CalculatorImageEntry(name, imageAmount(value, currency)) },
+        totalLabel = localized("Total seleccionado"),
+        totals = listOf(imageAmount(selected.fold(BigInteger.ZERO) { sum, (_, value) -> sum + value }, currency)),
+        dark = dark,
+    )
+}
+
+@Composable
+internal fun rememberCalculatorImageDownload(
+    mode: CalculatorMode,
+    selected: List<CalculatorItem>,
+    alternatives: Set<String>,
+    totals: Map<Currency, BigInteger>,
+    dark: Boolean,
+): () -> Unit = rememberCalculatorImageDownload {
+    if (selected.isEmpty()) null else calculatorSelectionImage(mode, selected, alternatives, totals, dark)
+}
+
+internal fun calculatorSelectionImage(
+    mode: CalculatorMode,
+    selected: List<CalculatorItem>,
+    alternatives: Set<String>,
+    totals: Map<Currency, BigInteger>,
+    dark: Boolean,
+): CalculatorImage {
+    val currencies = listOf(Currency.CRC, Currency.USD).filter { it in totals }
+    return CalculatorImage(
+        title = localized(mode.label),
+        currency = when (currencies.size) {
+            1 -> calculatorImageCurrencyLabel(currencies.single())
+            else -> localized("CRC · Colones   /   USD · Dólares")
+        },
+        entries = selected.map { item ->
+            val amount = item.amount(item.id in alternatives)
+            CalculatorImageEntry(
+                name = item.name,
+                amount = imageAmount(amount.minor, item.currency),
+                variant = if (item.alternative != null) localized(amount.label) else "",
+            )
+        },
+        totalLabel = localized("Total seleccionado"),
+        totals = currencies.map { imageAmount(totals.getValue(it), it) },
+        dark = dark,
+    )
+}
+
+private fun calculatorImageCurrencyLabel(currency: Currency) =
+    localized(if (currency == Currency.CRC) "CRC · Colones costarricenses" else "USD · Dólares estadounidenses")
+
+private fun imageAmount(minor: BigInteger, currency: Currency) =
+    ledgerAmount(BigDecimal(minor, 2), currency, accountBalance = true)
+
+@Composable
+private fun rememberCalculatorImageDownload(
+    createImage: () -> CalculatorImage?,
 ): () -> Unit {
     val context = LocalContext.current.applicationContext
     val saved = localized(if (Build.VERSION.SDK_INT >= 29) "Imagen guardada en Descargas" else "Imagen guardada")
@@ -72,16 +131,9 @@ internal fun rememberCalculatorImageDownload(
         pending = null
         if (uri != null && image != null) save(image, uri)
     }
-    return {
-        if (!exporting && pending == null && selected.isNotEmpty()) {
-            val title = localized("Cálculo de otros gastos")
-            val unit = localized(if (currency == Currency.CRC) "CRC · Colones costarricenses" else "USD · Dólares estadounidenses")
-            val entries = selected.map { (name, value) ->
-                name to ledgerAmount(BigDecimal(value, 2), currency, accountBalance = true)
-            }
-            val totalMinor = selected.fold(BigInteger.ZERO) { sum, (_, value) -> sum + value }
-            val total = ledgerAmount(BigDecimal(totalMinor, 2), currency, accountBalance = true)
-            val image = CalculatorImage(title, unit, entries, localized("Total seleccionado"), total, dark)
+    return download@{
+        if (!exporting && pending == null) {
+            val image = createImage() ?: return@download
             if (Build.VERSION.SDK_INT >= 29) save(image) else {
                 pending = image
                 try {
@@ -100,21 +152,46 @@ private fun calculatorImageFilename() =
 
 private val calculatorImageSaver = listSaver<CalculatorImage?, String>(
     save = { image ->
-        if (image == null) emptyList() else listOf(image.title, image.currency, image.totalLabel, image.total, image.dark.toString()) +
-            image.entries.flatMap { (name, amount) -> listOf(name, amount) }
+        if (image == null) emptyList() else listOf(
+            image.title, image.currency, image.totalLabel, image.dark.toString(), image.totals.size.toString(),
+        ) + image.totals + image.entries.flatMap { (name, amount, variant) -> listOf(name, amount, variant) }
     },
     restore = { values ->
-        if (values.isEmpty()) null else CalculatorImage(values[0], values[1], values.drop(5).chunked(2).map { it[0] to it[1] },
-            values[2], values[3], values[4].toBoolean())
+        if (values.isEmpty()) null else {
+            val totalCount = values[4].toIntOrNull()
+            val entriesStart = 5 + (totalCount ?: 0)
+            val previousFormat = totalCount == null
+            CalculatorImage(
+                title = values[0],
+                currency = values[1],
+                entries = values.drop(entriesStart).chunked(if (previousFormat) 2 else 3).map { entry ->
+                    CalculatorImageEntry(entry[0], entry[1], entry.getOrElse(2) { "" })
+                },
+                totalLabel = values[2],
+                totals = if (previousFormat) listOf(values[3]) else values.subList(5, entriesStart),
+                dark = values[if (previousFormat) 4 else 3].toBoolean(),
+            )
+        }
     },
 )
 
-private data class CalculatorImage(
+internal data class CalculatorImageEntry(val name: String, val amount: String, val variant: String = "")
+
+private data class CalculatorImageRowLayout(
+    val name: StaticLayout,
+    val amount: StaticLayout,
+    val variant: StaticLayout?,
+) {
+    val nameHeight = name.height + (variant?.let { it.height + 3 } ?: 0)
+    val height = maxOf(38, nameHeight + 8, amount.height + 8)
+}
+
+internal data class CalculatorImage(
     val title: String,
     val currency: String,
-    val entries: List<Pair<String, String>>,
+    val entries: List<CalculatorImageEntry>,
     val totalLabel: String,
-    val total: String,
+    val totals: List<String>,
     val dark: Boolean,
 ) {
     fun save(context: Context, destination: Uri?) {
@@ -164,17 +241,22 @@ private data class CalculatorImage(
         val muted = if (dark) 0xFFC8BDA7.toInt() else 0xFF5F574B.toInt()
         val titleLayout = text(title, heading, 24f, ink, 302, Layout.Alignment.ALIGN_CENTER)
         val currencyLayout = text(currency, inter, 12f, muted, 302, Layout.Alignment.ALIGN_CENTER)
-        val namesAndAmounts = entries.map { (name, amount) ->
+        val rows = entries.map { (name, amount, variant) ->
             val amountPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = semiBold; textSize = 16f }
             val amountWidth = (amountPaint.measureText(amount).toInt() + 2).coerceIn(70, 170)
-            val nameLayout = text(name, semiBold, 16f, ink, 302 - amountWidth - 12)
+            val nameWidth = 302 - amountWidth - 12
+            val nameLayout = text(name, semiBold, 16f, ink, nameWidth)
             val amountLayout = text(amount, semiBold, 16f, ink, amountWidth, Layout.Alignment.ALIGN_OPPOSITE)
-            Triple(nameLayout, amountLayout, maxOf(38, nameLayout.height + 8, amountLayout.height + 8))
+            val variantLayout = variant.takeIf { it.isNotEmpty() }?.let { text(it, inter, 12f, muted, nameWidth) }
+            CalculatorImageRowLayout(nameLayout, amountLayout, variantLayout)
         }
-        val totalLayout = text(total, heading, 32f, if (dark) 0xFF006A68.toInt() else 0xFF00C2B5.toInt(), 268)
+        val totalLayouts = totals.map {
+            text(it, heading, 32f, if (dark) 0xFF006A68.toInt() else 0xFF00C2B5.toInt(), 268)
+        }
         val label = text(totalLabel, semiBold, 13f, if (dark) 0xFF423B31.toInt() else 0xFFEEE3CC.toInt(), 268)
-        val totalHeight = 30 + label.height + totalLayout.height
-        val rowsHeight = namesAndAmounts.sumOf { it.third.toLong() } + (entries.size - 1L) * 20
+        val totalGap = 4
+        val totalHeight = 30 + label.height + totalLayouts.sumOf { it.height } + (totalLayouts.size - 1) * totalGap
+        val rowsHeight = rows.sumOf { it.height.toLong() } + (entries.size - 1L) * 20
         val height = 150 + titleLayout.height + currencyLayout.height + rowsHeight + totalHeight
         // Huge user lists remain usable in the calculator. Reduce only PNG resolution to bound allocation.
         val pixelBudget = minOf(24_000_000L, Runtime.getRuntime().maxMemory() / 12)
@@ -196,7 +278,7 @@ private data class CalculatorImage(
             y += titleLayout.height + 5f
             canvas.drawTextLayout(currencyLayout, 28f, y)
             y += currencyLayout.height + 15f
-            namesAndAmounts.forEachIndexed { index, (name, amount, rowHeight) ->
+            rows.forEachIndexed { index, row ->
                 if (index > 0) {
                     paint.color = if (dark) 0xFF755E38.toInt() else 0xFFBEA372.toInt()
                     paint.strokeWidth = 1f
@@ -208,15 +290,21 @@ private data class CalculatorImage(
                     }
                     y += 20
                 }
-                canvas.drawTextLayout(name, 28f, y + (rowHeight - name.height) / 2f)
-                canvas.drawTextLayout(amount, 330f - amount.width, y + (rowHeight - amount.height) / 2f)
-                y += rowHeight
+                val nameTop = y + (row.height - row.nameHeight) / 2f
+                canvas.drawTextLayout(row.name, 28f, nameTop)
+                row.variant?.let { canvas.drawTextLayout(it, 28f, nameTop + row.name.height + 3) }
+                canvas.drawTextLayout(row.amount, 330f - row.amount.width, y + (row.height - row.amount.height) / 2f)
+                y += row.height
             }
             y += 15
             paint.color = if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
             canvas.drawRoundRect(28f, y, 330f, y + totalHeight, 12f, 12f, paint)
             canvas.drawTextLayout(label, 45f, y + 13)
-            canvas.drawTextLayout(totalLayout, 45f, y + 17 + label.height)
+            var totalTop = y + 17 + label.height
+            totalLayouts.forEach { layout ->
+                canvas.drawTextLayout(layout, 45f, totalTop)
+                totalTop += layout.height + totalGap
+            }
             return bitmap
         } catch (e: Exception) {
             bitmap.recycle()
