@@ -90,8 +90,10 @@ private fun CalculatorText(
 }
 
 @Composable
-private fun calculatorMuted() =
-    if (LocalPalette.current.base == calculatorInk) Color(0xFFC8BDA7) else Color(0xFF5F574B)
+private fun calculatorMuted(): Color {
+    val p = LocalPalette.current
+    return p.classicColor(if (p.isDark) Color(0xFFC8BDA7) else Color(0xFF5F574B), p.muted)
+}
 
 @Composable
 private fun Modifier.calculatorPanel(radius: Int, fill: Color, outline: Color = Color.Transparent): Modifier {
@@ -108,14 +110,14 @@ internal fun CalculatorEntry(month: String, onOpen: () -> Unit) {
         CalculatorText(localized("Consulta las obligaciones, deudas y ahorros de este período."), 12, calculatorMuted())
         Row(
             Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                .calculatorPanel(12, calculatorInk, if (p.base == calculatorInk) p.divider else Color.Transparent)
+                .calculatorPanel(12, p.classicColor(calculatorInk, p.accent), if (p.isClassic && p.isDark) p.divider else Color.Transparent)
                 .clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(painterResource(R.drawable.ic_calculator_calc), null, tint = calculatorIvory)
-            CalculatorText(localized("Calculadora"), 14, calculatorIvory, Modifier.weight(1f), FontWeight.SemiBold)
-            Icon(painterResource(R.drawable.ic_calculator_entry_next), null, tint = calculatorIvory)
+            Icon(painterResource(R.drawable.ic_calculator_calc), null, tint = p.classicColor(calculatorIvory, p.onAccent))
+            CalculatorText(localized("Calculadora"), 14, p.classicColor(calculatorIvory, p.onAccent), Modifier.weight(1f), FontWeight.SemiBold)
+            Icon(painterResource(R.drawable.ic_calculator_entry_next), null, tint = p.classicColor(calculatorIvory, p.onAccent))
         }
     }
 }
@@ -178,17 +180,17 @@ private fun CalculatorMenu(month: String, onMode: (CalculatorMode) -> Unit) {
         }
         items(CalculatorMode.entries) { mode ->
             val primary = mode == CalculatorMode.ALL
-            val fill = if (primary) calculatorInk else p.panel
-            val ink = if (primary) calculatorIvory else p.ink
+            val fill = if (primary) p.classicColor(calculatorInk, p.accent) else p.panel
+            val ink = if (primary) p.classicColor(calculatorIvory, p.onAccent) else p.ink
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 12.dp).heightIn(min = 74.dp)
-                    .calculatorPanel(16, fill, if (primary && p.base != calculatorInk) Color.Transparent else p.divider)
+                    .calculatorPanel(16, fill, if (primary && (!p.isClassic || !p.isDark)) Color.Transparent else p.divider)
                     .clickable(role = Role.Button) { onMode(mode) }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     CalculatorText(localized(mode.label), 16, ink, weight = FontWeight.Bold)
-                    CalculatorText(localized(mode.detail), 12, if (primary) Color(0xFFEEE3CC) else calculatorMuted())
+                    CalculatorText(localized(mode.detail), 12, if (primary) p.classicColor(Color(0xFFEEE3CC), p.onAccent) else calculatorMuted())
                 }
                 Icon(painterResource(R.drawable.ic_calculator_next), null, tint = ink)
             }
@@ -400,21 +402,21 @@ private fun OtherCalculatorResult(
     val download = rememberCalculatorImageDownload(currency, selected, dark)
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Column(
-            Modifier.fillMaxWidth().calculatorPanel(16, calculatorIvory, Color(0xFFD3BD91)).padding(14.dp),
+            Modifier.fillMaxWidth().calculatorPanel(16, p.classicColor(calculatorIvory, p.panel), p.classicColor(Color(0xFFD3BD91), p.ornament)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            CalculatorText(localized("Total seleccionado"), 16, calculatorInk, weight = FontWeight.Bold)
-            HorizontalDivider(color = Color(0xFFE0CDA6))
+            CalculatorText(localized("Total seleccionado"), 16, p.classicColor(calculatorInk, p.ink), weight = FontWeight.Bold)
+            HorizontalDivider(color = p.classicColor(Color(0xFFE0CDA6), p.divider))
             Row(
                 Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Column(Modifier.weight(1f)) {
                     CalculatorText(localized(if (currency == Currency.CRC) "CRC · Colones" else "USD · Dólares"),
-                        11, calculatorTeal, weight = FontWeight.Bold)
-                    CalculatorText(currency.otherCalculatorNumber(total), 32, calculatorInk, weight = FontWeight.Bold)
+                        11, p.classicColor(calculatorTeal, p.accent), weight = FontWeight.Bold)
+                    CalculatorText(currency.otherCalculatorNumber(total), 32, p.classicColor(calculatorInk, p.ink), weight = FontWeight.Bold)
                 }
-                CalculatorText(localized("{0} de {1} incluidos", selected.size, rows.size), 12, Color(0xFF5F574B))
+                CalculatorText(localized("{0} de {1} incluidos", selected.size, rows.size), 12, p.classicColor(Color(0xFF5F574B), p.muted))
             }
         }
         LazyColumn(
@@ -433,7 +435,7 @@ private fun OtherCalculatorResult(
                 val fill = when {
                     !checked -> p.panel
                     dark -> p.green.background
-                    else -> Color(0xFFD2E3DC)
+                    else -> p.classicColor(Color(0xFFD2E3DC), p.green.background)
                 }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp)
@@ -448,7 +450,7 @@ private fun OtherCalculatorResult(
                             if (checked) p.accent else p.actionOutline),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (checked) CalculatorCheck(if (dark) calculatorInk else calculatorIvory)
+                        if (checked) CalculatorCheck(p.classicColor(if (p.isDark) calculatorInk else calculatorIvory, p.onAccent))
                     }
                     CalculatorText(row.name.trim(), 14, p.ink, Modifier.weight(1f), FontWeight.SemiBold)
                     CalculatorText(currency.otherCalculatorNumber(requireNotNull(row.minor)), 13, p.ink,
@@ -467,10 +469,9 @@ private fun OtherCalculatorResult(
 @Composable
 private fun CalculatorAction(label: String, action: () -> Unit, primary: Boolean = false, enabled: Boolean = true) {
     val p = LocalPalette.current
-    val dark = p.base == calculatorInk
     val fill = if (primary && enabled) p.accent else p.panel
     val ink = if (primary && enabled) {
-        if (dark) calculatorInk else calculatorIvory
+        p.classicColor(if (p.isDark) calculatorInk else calculatorIvory, p.onAccent)
     } else p.ink
     Box(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).calculatorPanel(12, fill, if (primary && enabled) fill else p.divider)
@@ -557,7 +558,7 @@ private fun CalculatorGroupSelection(
     val allSelected = ids.isNotEmpty() && selected.containsAll(ids)
     val label = localized(if (allSelected) "Deseleccionar todo" else "Seleccionar todo")
     val heading = localized(title)
-    val outline = if (p.base == calculatorInk) Color(0xFF6E675D) else Color(0xFF8B806C)
+    val outline = p.classicColor(if (p.isDark) Color(0xFF6E675D) else Color(0xFF8B806C), p.actionOutline)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val actionWidth = minOf(150.dp, maxWidth * (150f / 358f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -579,26 +580,22 @@ private fun CalculatorGroupSelection(
     }
 }
 
-private fun calculatorCardButtonFill(dark: Boolean) =
-    insetButtonFill(dark)
-
-private fun calculatorCardButtonOutline(dark: Boolean) =
-    if (dark) Color(0xFF746C5D) else Color(0xFF8A7E68)
+private fun WealthPalette.calculatorCardButtonOutline() =
+    classicColor(if (isDark) Color(0xFF746C5D) else Color(0xFF8A7E68), actionOutline)
 
 @Composable
 private fun CalculatorTotals(totals: Map<Currency, BigInteger>, clear: () -> Unit) {
     val p = LocalPalette.current
-    val dark = p.base == calculatorInk
-    val line = Color(0xFFE0CDA6)
+    val line = p.classicColor(Color(0xFFE0CDA6), p.divider)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 145.dp)
-            .calculatorPanel(16, calculatorIvory, Color(0xFFD3BD91)).padding(horizontal = 14.dp).padding(bottom = 14.dp),
+            .calculatorPanel(16, p.classicColor(calculatorIvory, p.panel), p.classicColor(Color(0xFFD3BD91), p.ornament)).padding(horizontal = 14.dp).padding(bottom = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
-            CalculatorText(localized("TOTAL SELECCIONADO"), 11, calculatorInk, Modifier.weight(1f), FontWeight.Bold)
+            CalculatorText(localized("TOTAL SELECCIONADO"), 11, p.classicColor(calculatorInk, p.ink), Modifier.weight(1f), FontWeight.Bold)
             Box(
                 Modifier.widthIn(min = 138.dp).heightIn(min = 44.dp)
-                    .calculatorPanel(13, calculatorCardButtonFill(dark), calculatorCardButtonOutline(dark))
+                    .calculatorPanel(13, p.insetButtonFill, p.calculatorCardButtonOutline())
                     .clickable(role = Role.Button, onClick = clear).padding(horizontal = 9.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -611,8 +608,8 @@ private fun CalculatorTotals(totals: Map<Currency, BigInteger>, clear: () -> Uni
                 if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(line))
                 Column(Modifier.weight(if (index == 0) 159f else 170f)
                     .heightIn(min = 56.dp).padding(start = if (index == 0) 0.dp else 14.dp)) {
-                    CalculatorText(currency.name, 11, calculatorTeal, weight = FontWeight.Bold)
-                    CalculatorText(totals.getOrDefault(currency, BigInteger.ZERO).calculatorNumber(), 24, calculatorInk,
+                    CalculatorText(currency.name, 11, p.classicColor(calculatorTeal, p.accent), weight = FontWeight.Bold)
+                    CalculatorText(totals.getOrDefault(currency, BigInteger.ZERO).calculatorNumber(), 24, p.classicColor(calculatorInk, p.ink),
                         Modifier.padding(top = 5.dp), FontWeight.Bold)
                 }
             }
@@ -629,7 +626,7 @@ private fun CalculatorRow(
     chooseAlternative: (Boolean) -> Unit,
 ) {
     val p = LocalPalette.current
-    val dark = p.base == calculatorInk
+    val dark = p.isDark
     val amount = item.amount(useAlternative)
     Column(Modifier.fillMaxWidth().calculatorPanel(14, p.panel, p.divider)) {
         val state = localized(if (selected) "ON" else "OFF")
@@ -643,14 +640,14 @@ private fun CalculatorRow(
             val tickFill = when {
                 selected -> p.accent
                 dark -> p.panel
-                else -> calculatorIvory
+                else -> p.classicColor(calculatorIvory, p.panel)
             }
             Box(
                 Modifier.size(24.dp).calculatorPanel(7, tickFill,
-                    if (selected) p.accent else if (dark) Color(0xFF8C867B) else Color(0xFF8B806C)),
+                    if (selected) p.accent else p.classicColor(if (dark) Color(0xFF8C867B) else Color(0xFF8B806C), p.actionOutline)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (selected) CalculatorCheck(if (dark) calculatorInk else calculatorIvory)
+                if (selected) CalculatorCheck(p.classicColor(if (p.isDark) calculatorInk else calculatorIvory, p.onAccent))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 CalculatorText(item.name, 14, p.ink, weight = FontWeight.SemiBold)
@@ -666,14 +663,13 @@ private fun CalculatorRow(
             ) {
                 listOf(item.primary, alternative).forEachIndexed { index, option ->
                     val active = (index == 1) == useAlternative
-                    val fill = if (item.group == CalculatorGroup.DEBTS) calculatorCardButtonFill(dark)
+                    val fill = if (item.group == CalculatorGroup.DEBTS) p.insetButtonFill
                         else if (!active) p.base
-                        else if (dark) Color(0xFF183B36)
-                        else Color(0xFFD4E5DD)
+                        else p.green.background
                     val outline = when {
                         item.group != CalculatorGroup.DEBTS -> p.divider
                         active -> p.accent
-                        else -> calculatorCardButtonOutline(dark)
+                        else -> p.calculatorCardButtonOutline()
                     }
                     Column(
                         Modifier.weight(1f).heightIn(min = 44.dp).calculatorPanel(10, fill, outline)
@@ -702,14 +698,15 @@ private fun CalculatorIconButton(icon: Int, label: String, action: () -> Unit) {
 
 @Composable
 private fun CalculatorClasp() {
-    val line = if (LocalPalette.current.base == calculatorInk) Color(0xFF755E38) else Color(0xFFBEA372)
+    val p = LocalPalette.current
+    val line = p.classicColor(if (p.isDark) Color(0xFF755E38) else Color(0xFFBEA372), p.ornament)
     Row(
         Modifier.fillMaxWidth().height(18.dp),
         horizontalArrangement = Arrangement.spacedBy(5.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HorizontalDivider(Modifier.weight(1f), color = line)
-        Icon(painterResource(R.drawable.ic_calculator_gold), null, tint = Color.Unspecified)
+        Icon(painterResource(R.drawable.ic_calculator_gold), null, tint = p.classicColor(Color.Unspecified, p.ornament))
         HorizontalDivider(Modifier.weight(1f), color = line)
     }
 }

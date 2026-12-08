@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,17 +44,17 @@ internal fun SummaryDetailAction(
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(12.dp)
-    val dark = palette.ink.luminance() > .5f
+    val dark = palette.isDark
     val fill = when {
-        turquoise || filled && dark -> Turquoise
-        filled -> Color(0xFF005653)
+        turquoise || filled && dark -> palette.classicColor(Turquoise, palette.accent)
+        filled -> palette.classicColor(Color(0xFF005653), palette.accent)
         neutral -> palette.summaryField
         else -> palette.summaryOption
     }
     val outline = if (neutral) palette.summaryFieldOutline else palette.summaryOutline
     val ink = when {
-        turquoise || filled && dark -> Color(0xFF151515)
-        filled -> Color(0xFFEEE3CC)
+        turquoise || filled && dark -> palette.classicColor(Color(0xFF151515), palette.onAccent)
+        filled -> palette.classicColor(Color(0xFFEEE3CC), palette.onAccent)
         neutral -> palette.ink
         else -> palette.insetAccent
     }
@@ -64,18 +63,18 @@ internal fun SummaryDetailAction(
         .background(if (enabled) fill else palette.panel).then(border)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
-        Text(label, color = ink.copy(alpha = if (enabled) 1f else .6f), style = MaterialTheme.typography.labelLarge)
+        Text(label, color = if (enabled) ink else palette.muted, style = MaterialTheme.typography.labelLarge)
     }
 }
 
 private val WealthPalette.summaryOption: Color
-    get() = if (ink.luminance() > .5f) Color(0xFF242322) else Color(0xFFF8EFDE)
+    get() = classicColor(if (isDark) Color(0xFF242322) else Color(0xFFF8EFDE), panel)
 private val WealthPalette.summaryOutline: Color
-    get() = if (ink.luminance() > .5f) Color(0xFF786240) else Color(0xFFBEA177)
+    get() = classicColor(if (isDark) Color(0xFF786240) else Color(0xFFBEA177), actionOutline)
 private val WealthPalette.summaryField: Color
-    get() = if (ink.luminance() > .5f) panel else Color(0xFFF6F1E7)
+    get() = classicColor(if (isDark) panel else Color(0xFFF6F1E7), base)
 private val WealthPalette.summaryFieldOutline: Color
-    get() = if (ink.luminance() > .5f) Color(0xFF4E4538) else Color(0xFFDBC7A9)
+    get() = classicColor(if (isDark) Color(0xFF4E4538) else Color(0xFFDBC7A9), divider)
 
 @Composable
 private fun GoalField(

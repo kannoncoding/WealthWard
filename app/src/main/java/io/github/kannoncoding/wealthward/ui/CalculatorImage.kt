@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import io.github.kannoncoding.wealthward.R
 import io.github.kannoncoding.wealthward.domain.Currency
@@ -45,15 +46,19 @@ internal fun rememberCalculatorImageDownload(
     currency: Currency,
     selected: List<Pair<String, BigInteger>>,
     dark: Boolean,
-): () -> Unit = rememberCalculatorImageDownload {
-    if (selected.isEmpty()) null else CalculatorImage(
-        title = localized("Cálculo de otros gastos"),
-        currency = calculatorImageCurrencyLabel(currency),
-        entries = selected.map { (name, value) -> CalculatorImageEntry(name, imageAmount(value, currency)) },
-        totalLabel = localized("Total seleccionado"),
-        totals = listOf(imageAmount(selected.fold(BigInteger.ZERO) { sum, (_, value) -> sum + value }, currency)),
-        dark = dark,
-    )
+): () -> Unit {
+    val theme = LocalPalette.current.colorTheme
+    return rememberCalculatorImageDownload {
+        if (selected.isEmpty()) null else CalculatorImage(
+            title = localized("Cálculo de otros gastos"),
+            currency = calculatorImageCurrencyLabel(currency),
+            entries = selected.map { (name, value) -> CalculatorImageEntry(name, imageAmount(value, currency)) },
+            totalLabel = localized("Total seleccionado"),
+            totals = listOf(imageAmount(selected.fold(BigInteger.ZERO) { sum, (_, value) -> sum + value }, currency)),
+            dark = dark,
+            theme = theme,
+        )
+    }
 }
 
 @Composable
@@ -63,8 +68,11 @@ internal fun rememberCalculatorImageDownload(
     alternatives: Set<String>,
     totals: Map<Currency, BigInteger>,
     dark: Boolean,
-): () -> Unit = rememberCalculatorImageDownload {
-    if (selected.isEmpty()) null else calculatorSelectionImage(mode, selected, alternatives, totals, dark)
+): () -> Unit {
+    val theme = LocalPalette.current.colorTheme
+    return rememberCalculatorImageDownload {
+        if (selected.isEmpty()) null else calculatorSelectionImage(mode, selected, alternatives, totals, dark, theme)
+    }
 }
 
 internal fun calculatorSelectionImage(
@@ -73,6 +81,7 @@ internal fun calculatorSelectionImage(
     alternatives: Set<String>,
     totals: Map<Currency, BigInteger>,
     dark: Boolean,
+    theme: ColorTheme = ColorTheme.WEALTHWARD,
 ): CalculatorImage {
     val currencies = listOf(Currency.CRC, Currency.USD).filter { it in totals }
     return CalculatorImage(
@@ -92,6 +101,7 @@ internal fun calculatorSelectionImage(
         totalLabel = localized("Total seleccionado"),
         totals = currencies.map { imageAmount(totals.getValue(it), it) },
         dark = dark,
+        theme = theme,
     )
 }
 
@@ -154,22 +164,26 @@ private val calculatorImageSaver = listSaver<CalculatorImage?, String>(
     save = { image ->
         if (image == null) emptyList() else listOf(
             image.title, image.currency, image.totalLabel, image.dark.toString(), image.totals.size.toString(),
-        ) + image.totals + image.entries.flatMap { (name, amount, variant) -> listOf(name, amount, variant) }
+        ) + image.totals + image.entries.flatMap { (name, amount, variant) -> listOf(name, amount, variant) } + listOf(image.theme.name)
     },
     restore = { values ->
         if (values.isEmpty()) null else {
             val totalCount = values[4].toIntOrNull()
             val entriesStart = 5 + (totalCount ?: 0)
             val previousFormat = totalCount == null
+            val entryValues = values.drop(entriesStart)
+            val hasTheme = !previousFormat && entryValues.size % 3 == 1
+            val theme = if (hasTheme) ColorTheme.entries.find { it.name == entryValues.last() } else null
             CalculatorImage(
                 title = values[0],
                 currency = values[1],
-                entries = values.drop(entriesStart).chunked(if (previousFormat) 2 else 3).map { entry ->
+                entries = entryValues.dropLast(if (hasTheme) 1 else 0).chunked(if (previousFormat) 2 else 3).map { entry ->
                     CalculatorImageEntry(entry[0], entry[1], entry.getOrElse(2) { "" })
                 },
                 totalLabel = values[2],
                 totals = if (previousFormat) listOf(values[3]) else values.subList(5, entriesStart),
                 dark = values[if (previousFormat) 4 else 3].toBoolean(),
+                theme = theme ?: ColorTheme.WEALTHWARD,
             )
         }
     },
@@ -193,6 +207,7 @@ internal data class CalculatorImage(
     val totalLabel: String,
     val totals: List<String>,
     val dark: Boolean,
+    val theme: ColorTheme = ColorTheme.WEALTHWARD,
 ) {
     fun save(context: Context, destination: Uri?) {
         val image = render(context)
@@ -237,8 +252,9 @@ internal data class CalculatorImage(
         val inter = context.resources.getFont(R.font.inter_variable)
         val heading = Typeface.create(context.resources.getFont(R.font.playfair_display_variable), Typeface.BOLD)
         val semiBold = if (Build.VERSION.SDK_INT >= 28) Typeface.create(inter, 600, false) else Typeface.create(inter, Typeface.BOLD)
-        val ink = if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
-        val muted = if (dark) 0xFFC8BDA7.toInt() else 0xFF5F574B.toInt()
+        val palette = wealthPalette(dark, theme).takeUnless { it.isClassic }
+        val ink = palette?.ink?.toArgb() ?: if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
+        val muted = palette?.muted?.toArgb() ?: if (dark) 0xFFC8BDA7.toInt() else 0xFF5F574B.toInt()
         val titleLayout = text(title, heading, 24f, ink, 302, Layout.Alignment.ALIGN_CENTER)
         val currencyLayout = text(currency, inter, 12f, muted, 302, Layout.Alignment.ALIGN_CENTER)
         val rows = entries.map { (name, amount, variant) ->
@@ -251,9 +267,9 @@ internal data class CalculatorImage(
             CalculatorImageRowLayout(nameLayout, amountLayout, variantLayout)
         }
         val totalLayouts = totals.map {
-            text(it, heading, 32f, if (dark) 0xFF006A68.toInt() else 0xFF00C2B5.toInt(), 268)
+            text(it, heading, 32f, palette?.onAccent?.toArgb() ?: if (dark) 0xFF006A68.toInt() else 0xFF00C2B5.toInt(), 268)
         }
-        val label = text(totalLabel, semiBold, 13f, if (dark) 0xFF423B31.toInt() else 0xFFEEE3CC.toInt(), 268)
+        val label = text(totalLabel, semiBold, 13f, palette?.onAccent?.toArgb() ?: if (dark) 0xFF423B31.toInt() else 0xFFEEE3CC.toInt(), 268)
         val totalGap = 4
         val totalHeight = 30 + label.height + totalLayouts.sumOf { it.height } + (totalLayouts.size - 1) * totalGap
         val rowsHeight = rows.sumOf { it.height.toLong() } + (entries.size - 1L) * 20
@@ -266,13 +282,13 @@ internal data class CalculatorImage(
         try {
             val canvas = Canvas(bitmap).apply { scale(scale.toFloat(), scale.toFloat()) }
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            paint.color = if (dark) 0xFF202020.toInt() else 0xFFFFF5DF.toInt()
+            paint.color = palette?.panel?.toArgb() ?: if (dark) 0xFF202020.toInt() else 0xFFFFF5DF.toInt()
             canvas.drawRoundRect(0f, 0f, 358f, height.toFloat(), 16f, 16f, paint)
-            paint.color = if (dark) 0xFF494540.toInt() else 0xFFC6BAA6.toInt()
+            paint.color = palette?.actionOutline?.toArgb() ?: if (dark) 0xFF494540.toInt() else 0xFFC6BAA6.toInt()
             paint.style = Paint.Style.STROKE
             canvas.drawRoundRect(.5f, .5f, 357.5f, height.toFloat() - .5f, 16f, 16f, paint)
             paint.style = Paint.Style.FILL
-            drawBrand(context, canvas, ink)
+            drawBrand(context, canvas, ink, palette?.accent?.toArgb() ?: 0xFF00C2B5.toInt())
             var y = 87f
             canvas.drawTextLayout(titleLayout, 28f, y)
             y += titleLayout.height + 5f
@@ -280,11 +296,12 @@ internal data class CalculatorImage(
             y += currencyLayout.height + 15f
             rows.forEachIndexed { index, row ->
                 if (index > 0) {
-                    paint.color = if (dark) 0xFF755E38.toInt() else 0xFFBEA372.toInt()
+                    paint.color = palette?.ornament?.toArgb() ?: if (dark) 0xFF755E38.toInt() else 0xFFBEA372.toInt()
                     paint.strokeWidth = 1f
                     canvas.drawLine(28f, y + 10, 167f, y + 10, paint)
                     canvas.drawLine(191f, y + 10, 330f, y + 10, paint)
                     context.getDrawable(R.drawable.ic_calculator_gold)?.apply {
+                        palette?.ornament?.toArgb()?.let { setTint(it) }
                         setBounds(175, (y + 6).toInt(), 182, (y + 13).toInt())
                         draw(canvas)
                     }
@@ -297,7 +314,7 @@ internal data class CalculatorImage(
                 y += row.height
             }
             y += 15
-            paint.color = if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
+            paint.color = palette?.accent?.toArgb() ?: if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
             canvas.drawRoundRect(28f, y, 330f, y + totalHeight, 12f, 12f, paint)
             canvas.drawTextLayout(label, 45f, y + 13)
             var totalTop = y + 17 + label.height
@@ -328,7 +345,7 @@ internal data class CalculatorImage(
         restore()
     }
 
-    private fun drawBrand(context: Context, canvas: Canvas, ink: Int) {
+    private fun drawBrand(context: Context, canvas: Canvas, ink: Int, accent: Int) {
         val source = BitmapFactory.decodeResource(context.resources, R.drawable.wealthward_logo)
         try {
             // The same lettering and emblem crops used by the app's BrandLockup.
@@ -347,7 +364,7 @@ internal data class CalculatorImage(
                 canvas.drawBitmap(source, rect, RectF(x, y, x + width, y + h), paint)
             }
             part(emblem, 75.5f, 45f, ink)
-            part(emblem, 75.5f, 45f, 0xFF00C2B5.toInt(), gold = true)
+            part(emblem, 75.5f, 45f, accent, gold = true)
             part(wordmark, 132.5f, 150f, ink)
         } finally {
             source.recycle()

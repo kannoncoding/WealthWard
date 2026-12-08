@@ -225,7 +225,8 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
 
 @Composable
 private fun SavingsDivider() {
- val gold = if (LocalPalette.current.accent == Turquoise) Color(0xFFD4B577) else Color(0xFF88693A)
+ val palette = LocalPalette.current
+ val gold = palette.classicColor(if (palette.isDark) Color(0xFFD4B577) else Color(0xFF88693A), palette.ornament)
  Box(Modifier.fillMaxWidth().height(5.dp)) {
   Box(Modifier.align(Alignment.Center).fillMaxWidth().height(1.dp).background(gold.copy(alpha = .43f)))
   Box(Modifier.align(Alignment.TopCenter).offset(y = (-2).dp).size(5.dp).rotate(45f)
@@ -269,11 +270,11 @@ private fun SavingsPanel(gap: Int = 8, content: @Composable ColumnScope.() -> Un
 @Composable
 internal fun WorkspaceAction(label: String, primary: Boolean = false, enabled: Boolean = true, action: () -> Unit) {
  val spacing = LocalUiSize.current.spacingScale
- val dark = LocalPalette.current.accent == Turquoise
+ val palette = LocalPalette.current
  val colors = WorkspaceColors
  val fill = if (primary && enabled) colors.accent else colors.fill
  val ink = if (!enabled) colors.muted else if (primary) {
-  if (dark) Color(0xFF161616) else Color.White
+  palette.classicColor(if (palette.isDark) Color(0xFF161616) else Color.White, palette.onAccent)
  } else colors.ink
  val shape = RoundedCornerShape(12.dp * spacing)
  val outline = if (primary && enabled) Modifier else Modifier.border(1.dp, colors.outline, shape)
@@ -285,14 +286,16 @@ internal fun WorkspaceAction(label: String, primary: Boolean = false, enabled: B
 }
 
 internal object WorkspaceColors {
- val fill @Composable get() = themed(Color(0xFFFAF1E1), Color(0xFF242323))
- val outline @Composable get() = themed(Color(0xFFBAA98E), Color(0xFF746C5D))
- val ink @Composable get() = themed(Color(0xFF151515), Color(0xFFF7EFDF))
- val accent @Composable get() = themed(Color(0xFF005753), Turquoise)
- val muted @Composable get() = themed(Color(0xFF655C4E), Color(0xFFC7BBA5))
+ val fill @Composable get() = themed(Color(0xFFFAF1E1), Color(0xFF242323), LocalPalette.current.panel)
+ val outline @Composable get() = themed(Color(0xFFBAA98E), Color(0xFF746C5D), LocalPalette.current.actionOutline)
+ val ink @Composable get() = themed(Color(0xFF151515), Color(0xFFF7EFDF), LocalPalette.current.ink)
+ val accent @Composable get() = themed(Color(0xFF005753), Turquoise, LocalPalette.current.accent)
+ val muted @Composable get() = themed(Color(0xFF655C4E), Color(0xFFC7BBA5), LocalPalette.current.muted)
 
- @Composable private fun themed(light: Color, dark: Color) =
-  if (LocalPalette.current.accent == Turquoise) dark else light
+ @Composable private fun themed(light: Color, dark: Color, themed: Color): Color {
+  val palette = LocalPalette.current
+  return palette.classicColor(if (palette.isDark) dark else light, themed)
+ }
 }
 
 @Composable internal fun SavingsProjects(plan: F07Snapshot, ledger: F05Snapshot, open: (String, String) -> Unit) {
@@ -418,17 +421,31 @@ internal fun operationLabel(operation: OperationDetail) = when (operation.type) 
 }
 
 internal val DebtReviewBackground = Color(0xFF101213)
-private val debtPanel = Color(0xFF202627)
-private val debtBorder = Color(0xFF384345)
-private val debtWhite = Color(0xFFF7F0E6)
-private val debtMuted = Color(0xFFBFCAC8)
-private val debtPaper = Color(0xFFF5EFE6)
-private val debtInk = Color(0xFF151515)
-private val debtField = Color(0xFFFFFCF7)
-private val debtFieldBorder = Color(0xFFD7CDBF)
-private val debtFieldInk = Color(0xFF596666)
-private val debtDestructive = Color(0xFFA14848)
-private val debtTeal = Color(0xFF007D79)
+private val debtPanel: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFF202627), LocalPalette.current.panel)
+private val debtBorder: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFF384345), LocalPalette.current.divider)
+private val debtWhite: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFFF7F0E6), LocalPalette.current.ink)
+private val debtMuted: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFFBFCAC8), LocalPalette.current.muted)
+private val debtPaper: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFFF5EFE6), LocalPalette.current.panel)
+private val debtInk: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFF151515), LocalPalette.current.ink)
+private val debtField: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFFFFFCF7), LocalPalette.current.base)
+private val debtFieldBorder: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFFD7CDBF), LocalPalette.current.actionOutline)
+private val debtFieldInk: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFF596666), LocalPalette.current.muted)
+private val debtDestructive: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFFA14848), LocalPalette.current.red.background)
+private val debtTeal: Color
+ @Composable get() = LocalPalette.current.classicColor(Color(0xFF007D79), LocalPalette.current.accent)
+
+private val debtDestructiveInk: Color
+ @Composable get() = LocalPalette.current.classicColor(Color.White, LocalPalette.current.red.text)
 
 private fun debtReviewMoney(minor: Long, currency: Currency): String {
  val symbols = DecimalFormatSymbols.getInstance(AppLanguage.current.locale)
@@ -482,7 +499,7 @@ internal fun DebtArchiveScreen(
    DebtReviewButton("‹", Modifier.width(40.dp).semantics { contentDescription = localized("Volver") }, action = back)
    DebtReviewText(title, 20, 27, weight = FontWeight.Bold)
   }
-  if (failure.isNotBlank()) DebtReviewText(failure, 13, 18, Color(0xFFFFB4B4), modifier = Modifier.padding(20.dp))
+  if (failure.isNotBlank()) DebtReviewText(failure, 13, 18, LocalPalette.current.classicColor(Color(0xFFFFB4B4), LocalPalette.current.red.text), modifier = Modifier.padding(20.dp))
   Column(Modifier.fillMaxWidth().padding(horizontal = if (confirmation) 12.dp else 20.dp)) {
    when (screen) {
     "sectionDebt" -> {
@@ -497,7 +514,7 @@ internal fun DebtArchiveScreen(
        }
       }
       DebtReviewButton(localized(if (firstDebt) "Crear mi primera deuda" else "Crear deuda"),
-       Modifier.fillMaxWidth(), fill = palette.accent, ink = Color(0xFF151515)) { open("f07debt", "") }
+       Modifier.fillMaxWidth(), fill = palette.accent, ink = palette.classicColor(Color(0xFF151515), palette.onAccent)) { open("f07debt", "") }
       if (plan.debts.isNotEmpty()) {
        Text(localized("Deudas activas"), style = MaterialTheme.typography.titleMedium)
        plan.debts.forEach { debt ->
@@ -525,7 +542,7 @@ internal fun DebtArchiveScreen(
      Spacer(Modifier.height(43.dp))
      DebtPaymentReview(status, false)
      Spacer(Modifier.height(42.dp))
-     DebtReviewButton(localized("Eliminar deuda"), Modifier.fillMaxWidth(), debtDestructive, Color.White) {
+     DebtReviewButton(localized("Eliminar deuda"), Modifier.fillMaxWidth(), debtDestructive, debtDestructiveInk) {
       open("debtArchiveConfirm", debt.id)
      }
      var expanded by rememberSaveable(debt.id) { mutableStateOf(false) }
@@ -616,6 +633,7 @@ private fun DebtPaymentReview(status: DebtStatus, archived: Boolean) {
 @Composable
 private fun DebtArchiveConfirmation(status: DebtStatus, draft: Drafts, busy: Boolean,
  back: () -> Unit, submit: (F07Command) -> Unit) {
+ val palette = LocalPalette.current
  val pending = status.principalMinor != 0L
  val reason = draft.get("debtArchiveReason")
  val enabled = !busy && (!pending || reason.isNotBlank())
@@ -623,10 +641,10 @@ private fun DebtArchiveConfirmation(status: DebtStatus, draft: Drafts, busy: Boo
   DebtReviewText(localized("Eliminar deuda"), 23, 31, debtInk, FontWeight.Bold)
   Spacer(Modifier.height(14.dp))
   Box(Modifier.heightIn(min = 25.dp).widthIn(min = if (pending) 112.dp else 87.dp)
-   .debtSurface(if (pending) Color(0xFFF9E4E3) else Color(0xFFDDF1EC), 13).padding(horizontal = 10.dp, vertical = 5.dp),
+   .debtSurface(if (pending) palette.classicColor(Color(0xFFF9E4E3), palette.red.background) else palette.classicColor(Color(0xFFDDF1EC), palette.green.background), 13).padding(horizontal = 10.dp, vertical = 5.dp),
    contentAlignment = Alignment.CenterStart) {
    DebtReviewText(localized(if (pending) "Saldo pendiente" else "Saldo cero"), 11, 15,
-    if (pending) Color(0xFF9B4043) else debtTeal, FontWeight.SemiBold)
+    if (pending) palette.classicColor(Color(0xFF9B4043), palette.red.text) else palette.classicColor(debtTeal, palette.green.text), FontWeight.SemiBold)
   }
   Spacer(Modifier.height(16.dp))
   Row(Modifier.fillMaxWidth().heightIn(min = 57.dp).debtSurface(debtField, 11, debtFieldBorder).padding(horizontal = 13.dp),
@@ -655,7 +673,7 @@ private fun DebtArchiveConfirmation(status: DebtStatus, draft: Drafts, busy: Boo
     })
    Spacer(Modifier.height(10.dp))
    DebtReviewButton(localized(if (reason.isEmpty()) "Escribir motivo" else "Borrar motivo"),
-    Modifier.fillMaxWidth(), Color(0xFFE6DED1), debtInk, enabled = !busy) {
+    Modifier.fillMaxWidth(), palette.classicColor(Color(0xFFE6DED1), palette.insetButtonFill), debtInk, enabled = !busy) {
     if (reason.isEmpty()) {
      focus.requestFocus()
      keyboard?.show()
@@ -669,9 +687,10 @@ private fun DebtArchiveConfirmation(status: DebtStatus, draft: Drafts, busy: Boo
   DebtReviewText(localized("El saldo de tus cuentas permanece igual."), 12, 16, debtFieldInk)
   Spacer(Modifier.height(28.dp))
   Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-   DebtReviewButton(localized("Cancelar"), Modifier.weight(1f), Color(0xFFE6DED1), debtInk, !busy, back)
+   DebtReviewButton(localized("Cancelar"), Modifier.weight(1f), palette.classicColor(Color(0xFFE6DED1), palette.insetButtonFill), debtInk, !busy, back)
    DebtReviewButton(localized("Eliminar deuda"), Modifier.weight(1f),
-    if (enabled) debtDestructive else Color(0xFFE9DED9), if (enabled) Color.White else Color(0xFF765B59), enabled) {
+    if (enabled) debtDestructive else palette.classicColor(Color(0xFFE9DED9), palette.insetButtonFill),
+    if (enabled) debtDestructiveInk else palette.classicColor(Color(0xFF765B59), palette.muted), enabled) {
     submit(F07Command.ArchiveDebt(draft.request(), status.debt.id, today(), status.principalMinor,
      if (pending) reason.trim() else ""))
    }

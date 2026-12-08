@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
@@ -169,7 +168,7 @@ private fun LocalDate.onWeekday(day: java.time.DayOfWeek?): LocalDate =
 @Composable
 internal fun AboutConfiguration(back: () -> Unit) {
  val palette = LocalPalette.current
- val versionColor = if (palette.ink.luminance() > .5f) Color(0xFFBFB6A6) else Color(0xFF655C4E)
+ val versionColor = palette.muted
  val catArt = ImageBitmap.imageResource(R.drawable.cat_launch_art)
  val catLogo = remember(catArt) {
   // The approved logo crops the original 933 × 1686 launch illustration.
@@ -718,11 +717,13 @@ private val planMenuDarkLine = Color(0xFF49433C)
 @Composable
 private fun MenuLink(label: String, edit: Boolean = false, detail: String? = null, onClick: () -> Unit) {
  val palette = LocalPalette.current
- val dark = palette.ink.luminance() > .5f
- val fill = if (edit) {
+ val dark = palette.isDark
+ val fill = if (edit && !palette.isClassic) palette.insetButtonFill else if (edit) {
   if (dark) planMenuDarkLine else planMenuLightLine
  } else palette.panel
- val outline = if (edit) {
+ val outline = if (!palette.isClassic) {
+  if (edit) palette.accent else palette.divider
+ } else if (edit) {
   if (dark) Color(0xFFD4B577) else Color(0xFF88693A)
  } else if (dark) Color(0xFF424242) else Color(0xFFB8A991)
  val shape = RoundedCornerShape(12.dp)
@@ -736,10 +737,10 @@ private fun MenuLink(label: String, edit: Boolean = false, detail: String? = nul
    Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = if (detail == null) 16.sp else 14.sp))
    detail?.let {
     Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-     color = if (dark) Color(0xFFC7BBA5) else Color(0xFF64594C))
+     color = palette.muted)
    }
   }
-  Text("›", Modifier.clearAndSetSemantics { }, color = if (dark) Color(0xFFC7BBA5) else Color(0xFF655C4E),
+  Text("›", Modifier.clearAndSetSemantics { }, color = palette.muted,
    style = MaterialTheme.typography.bodyLarge.copy(fontSize = (21 / LocalUiSize.current.fontScale).sp))
  }
 }
@@ -747,15 +748,17 @@ private fun MenuLink(label: String, edit: Boolean = false, detail: String? = nul
 @Composable
 private fun MenuAction(label: String, primary: Boolean = false, tall: Boolean = false, onClick: () -> Unit) {
  val palette = LocalPalette.current
- val secondaryFill = if (palette.ink.luminance() > .5f) Color(0xFF252525) else planMenuLightSurface
+ val secondaryFill = if (!palette.isClassic) palette.panel else if (palette.isDark) Color(0xFF252525) else planMenuLightSurface
+ val primaryFill = if (palette.isClassic) planMenuPrimary else palette.accent
+ val primaryInk = if (palette.isClassic) Color(0xFF161616) else palette.onAccent
  Box(
   Modifier.fillMaxWidth().heightIn(min = if (tall) 64.dp else 48.dp).clip(RoundedCornerShape(12.dp))
-   .background(if (primary) planMenuPrimary else secondaryFill)
+   .background(if (primary) primaryFill else secondaryFill)
    .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
   contentAlignment = Alignment.Center,
  ) {
   Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp),
-   textAlign = TextAlign.Center, color = if (primary) Color(0xFF161616) else palette.ink)
+   textAlign = TextAlign.Center, color = if (primary) primaryInk else palette.ink)
  }
 }
 
@@ -772,20 +775,21 @@ private fun MonthlyBills(
  val bills = plan.occurrences.filter { it.nature in billNatures }
  val latestMonth = maxOf(YearMonth.now(BusinessTime.zone).toString(), bills.maxOfOrNull { it.nominalMonth }.orEmpty())
  val visible = plan.monthlyBillOccurrences(month)
- val dark = palette.ink.luminance() > .5f
- val muted = if (dark) Color(0xFFC7BBA5) else Color(0xFF64594C)
- val gold = if (dark) Color(0xFFD4B577) else Color(0xFF88693A)
+ val dark = palette.isDark
+ val muted = palette.muted
+ val gold = if (!palette.isClassic) palette.ornament else if (dark) Color(0xFFD4B577) else Color(0xFF88693A)
  var options by rememberSaveable { mutableStateOf(false) }
  val enlarged = LocalUiSize.current == UiSize.LARGE
  val monthControl = MaterialTheme.typography.labelMedium.copy(fontSize = if (enlarged) 11.sp else 12.sp)
  Column {
   MenuAction(localized("Crear gasto o suscripción"), primary = true) { open("f06template", "") }
   Spacer(Modifier.height(12.dp))
-  val selectorFill = if (dark) palette.panel else planMenuLightSurface
+  val selectorFill = if (dark || !palette.isClassic) palette.panel else planMenuLightSurface
+  val selectorOutline = if (!palette.isClassic) palette.divider else if (dark) planMenuDarkLine else planMenuLightLine
   val shape = RoundedCornerShape(12.dp)
   Row(
    Modifier.fillMaxWidth().heightIn(min = 51.dp).clip(shape).background(selectorFill)
-    .border(1.dp, if (dark) planMenuDarkLine else planMenuLightLine, shape).padding(horizontal = 4.dp),
+    .border(1.dp, selectorOutline, shape).padding(horizontal = 4.dp),
    verticalAlignment = Alignment.CenterVertically,
    horizontalArrangement = Arrangement.SpaceBetween,
   ) {
@@ -1008,11 +1012,16 @@ private fun Fields.adjustmentReason(revising: Boolean, shown: Boolean = true, co
   text("reason", label, default, lines = 3)
   return default
  }
- val ink = Color(0xFF151515)
- val teal = Color(0xFF007D79)
+ val palette = LocalPalette.current
+ val legacyLight = palette.isClassic && !palette.isDark
+ val ink = if (legacyLight) Color(0xFF151515) else palette.ink
+ val accent = if (legacyLight) Color(0xFF007D79) else palette.accent
+ val panel = if (legacyLight) Color(0xFFF5EFE6) else palette.panel
+ val inputFill = if (legacyLight) Color(0xFFFFFCF7) else palette.base
+ val inputLine = if (legacyLight) Color(0xFFD7CDBF) else palette.actionOutline
  val shape = RoundedCornerShape(12.dp)
  Column(
-  Modifier.fillMaxWidth().background(Color(0xFFF5EFE6), RoundedCornerShape(16.dp))
+  Modifier.fillMaxWidth().background(panel, RoundedCornerShape(16.dp))
    .padding(start = 15.dp, end = 15.dp, top = 23.dp, bottom = 22.dp),
  ) {
   Text(label, color = ink, style = MaterialTheme.typography.bodyMedium.copy(
@@ -1021,17 +1030,17 @@ private fun Fields.adjustmentReason(revising: Boolean, shown: Boolean = true, co
   Spacer(Modifier.height(23.dp))
   BasicTextField(
    value("reason", default), { draft.set("reason", it) },
-   modifier = Modifier.fillMaxWidth().heightIn(min = 94.dp).background(Color(0xFFFFFCF7), shape)
-    .border(1.dp, Color(0xFFD7CDBF), shape).semantics { contentDescription = label }
+   modifier = Modifier.fillMaxWidth().heightIn(min = 94.dp).background(inputFill, shape)
+    .border(1.dp, inputLine, shape).semantics { contentDescription = label }
     .padding(horizontal = 14.dp, vertical = 21.dp),
    enabled = !busy,
    textStyle = MaterialTheme.typography.bodyMedium.copy(
-    color = teal, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+    color = accent, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
    ),
-   cursorBrush = SolidColor(teal),
+   cursorBrush = SolidColor(accent),
   )
   Spacer(Modifier.height(25.dp))
-  Text(localized("Editable por el usuario"), color = Color(0xFF596666),
+  Text(localized("Editable por el usuario"), color = if (legacyLight) Color(0xFF596666) else palette.muted,
    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp))
  }
  return default
@@ -1039,13 +1048,16 @@ private fun Fields.adjustmentReason(revising: Boolean, shown: Boolean = true, co
 
 @Composable
 private fun AdjustmentSaveButton(label: String, busy: Boolean, onSave: () -> Unit) {
+ val palette = LocalPalette.current
+ val fill = if (palette.isClassic) Color(0xFF13B9B7) else palette.accent
+ val ink = if (palette.isClassic) Color(0xFF151515) else palette.onAccent
  Box(
   Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-   .background(Color(0xFF13B9B7).copy(alpha = if (busy) .5f else 1f))
+   .background(fill.copy(alpha = if (busy) .5f else 1f))
    .clickable(enabled = !busy, role = Role.Button, onClick = onSave).padding(horizontal = 12.dp, vertical = 6.dp),
   contentAlignment = Alignment.Center,
  ) {
-  Text(label, color = Color(0xFF151515), style = MaterialTheme.typography.bodyMedium.copy(
+  Text(label, color = ink, style = MaterialTheme.typography.bodyMedium.copy(
    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
   ))
  }

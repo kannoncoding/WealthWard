@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -43,10 +43,10 @@ import androidx.compose.ui.unit.sp
 import io.github.kannoncoding.wealthward.R
 import kotlin.math.roundToInt
 
-internal enum class Appearance(val title: String, val detail: String) {
-    LIGHT("Claro", "Usa el tema claro"),
-    DARK("Oscuro", "Usa el tema oscuro"),
-    SYSTEM("Predeterminado del sistema", "Sigue la apariencia del dispositivo"),
+internal enum class Appearance(val title: String) {
+    LIGHT("Claro"),
+    DARK("Oscuro"),
+    SYSTEM("Sistema"),
 }
 
 internal enum class UiSize(
@@ -75,8 +75,17 @@ internal data class WealthPalette(
     val base: Color, val gradientEnd: Color, val ink: Color, val panel: Color,
     val divider: Color, val accent: Color, val card: Color, val cardInk: Color, val cardPositive: Color, val cardNegative: Color,
     val selection: StatusColors, val green: StatusColors, val orange: StatusColors, val red: StatusColors,
+    val isDark: Boolean,
+    val colorTheme: ColorTheme = ColorTheme.WEALTHWARD,
 ) {
-    val actionOutline = ink.copy(alpha = .48f).compositeOver(panel)
+    val isClassic get() = colorTheme == ColorTheme.WEALTHWARD
+    val muted get() = if (isClassic) {
+        if (isDark) Color(0xFFC7BBA5) else Color(0xFF655C4E)
+    } else lerp(ink, panel, .12f)
+    val onAccent get() = if (isDark) base else Color.White
+    val ornament get() = if (isClassic) Color(0xFFAF8A49) else accent
+    val actionOutline get() = ink.copy(alpha = if (isClassic) .48f else .65f).compositeOver(panel)
+    val navigationAccent get() = if (isClassic && !isDark) insetAccent else accent
 }
 
 private val cream = Color(0xFFEEE3CC)
@@ -84,19 +93,21 @@ private val charcoal = Color(0xFF151515)
 internal val Turquoise = Color(0xFF00C2B5)
 private val light = WealthPalette(
     cream, Color(0xFFE8DBC4), charcoal, Color(0xFFF4EAD8),
-    Color(0xFFC6BAA6), Color(0xFF007E7D), charcoal, cream, Turquoise, Color(0xFFF08080),
+    Color(0xFFC6BAA6), Color(0xFF007E7D), charcoal, cream, positiveDark, negativeDark,
     StatusColors(charcoal, cream), StatusColors(Color(0xFFD4E5DD), Color(0xFF006A68)),
     StatusColors(Color(0xFFF4D6A9), Color(0xFF704517)), StatusColors(Color(0xFFF1C8C5), Color(0xFFB62E32)),
+    isDark = false,
 )
 private val dark = WealthPalette(
     charcoal, Color(0xFF101010), cream, Color(0xFF202020),
-    Color(0xFF484542), Turquoise, cream, charcoal, Turquoise, Color(0xFFB62E32),
+    Color(0xFF484542), Turquoise, cream, charcoal, positiveLight, negativeLight,
     StatusColors(Turquoise, charcoal), StatusColors(Color(0xFF183B36), Color(0xFF75D8CA)),
     StatusColors(Color(0xFF493929), Color(0xFFF5D8AD)), StatusColors(Color(0xFF492828), Color(0xFFF08080)),
+    isDark = true,
 )
 internal fun WealthPalette.balanceColor(sign: Int) = when {
-    sign > 0 -> Turquoise
-    sign < 0 -> red.text
+    sign > 0 -> if (isDark) positiveDark else positiveLight
+    sign < 0 -> if (isDark) negativeDark else negativeLight
     else -> ink
 }
 
@@ -105,9 +116,10 @@ internal val LocalCardSurface = staticCompositionLocalOf<Color?> { null }
 
 internal fun insetButtonFill(dark: Boolean): Color = if (dark) Color(0xFF514F4F) else Color(0xFFDCCCAF)
 
-internal val WealthPalette.insetButtonFill: Color get() = insetButtonFill(ink.luminance() > .5f)
+internal val WealthPalette.insetButtonFill: Color
+    get() = if (isClassic) insetButtonFill(isDark) else lerp(panel, base, .36f)
 internal val WealthPalette.insetAccent: Color
-    get() = if (ink.luminance() > .5f) Color(0xFF57E2D6) else Color(0xFF005F5D)
+    get() = if (!isClassic) accent else if (isDark) Color(0xFF57E2D6) else Color(0xFF005F5D)
 internal val LocalUiSize = staticCompositionLocalOf { UiSize.STANDARD }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -128,18 +140,27 @@ private val wealthTypography = Typography(
     labelMedium = interStyle(12, FontWeight.SemiBold), labelSmall = interStyle(10, FontWeight.SemiBold),
 )
 
+internal fun wealthPalette(isDark: Boolean, theme: ColorTheme): WealthPalette =
+    if (theme != ColorTheme.WEALTHWARD) themedPalette(theme, isDark) else if (isDark) dark else light
+
 @Composable
-internal fun WealthTheme(isDark: Boolean, uiSize: UiSize = UiSize.STANDARD, content: @Composable () -> Unit) {
-    val p = if (isDark) dark else light
+internal fun WealthTheme(
+    isDark: Boolean,
+    uiSize: UiSize = UiSize.STANDARD,
+    colorTheme: ColorTheme = ColorTheme.WEALTHWARD,
+    content: @Composable () -> Unit,
+) {
+    val p = remember(isDark, colorTheme) { wealthPalette(isDark, colorTheme) }
+    val inverse = remember(isDark, colorTheme) { wealthPalette(!isDark, colorTheme) }
     val systemDensity = LocalDensity.current
     val textDensity = remember(systemDensity, uiSize) {
         if (uiSize == UiSize.STANDARD) systemDensity else AppTextDensity(systemDensity, uiSize.fontScale)
     }
     val default = if (isDark) darkColorScheme() else lightColorScheme()
     val scheme = default.copy(
-        primary = p.accent, onPrimary = if (isDark) charcoal else Color.White,
+        primary = p.accent, onPrimary = p.onAccent,
         primaryContainer = p.selection.background, onPrimaryContainer = p.selection.text,
-        secondary = p.accent, onSecondary = if (isDark) charcoal else Color.White,
+        secondary = p.accent, onSecondary = p.onAccent,
         secondaryContainer = p.selection.background, onSecondaryContainer = p.selection.text,
         tertiary = p.green.text, onTertiary = p.green.background,
         tertiaryContainer = p.green.background, onTertiaryContainer = p.green.text,
@@ -148,9 +169,9 @@ internal fun WealthTheme(isDark: Boolean, uiSize: UiSize = UiSize.STANDARD, cont
         surfaceContainerLowest = p.panel, surfaceContainerLow = p.panel, surfaceContainer = p.base,
         surfaceContainerHigh = p.panel, surfaceContainerHighest = p.base,
         outline = p.actionOutline, outlineVariant = p.divider,
-        inverseSurface = if (isDark) light.base else dark.base,
-        inverseOnSurface = if (isDark) light.ink else dark.ink,
-        inversePrimary = if (isDark) light.accent else Turquoise,
+        inverseSurface = inverse.base,
+        inverseOnSurface = inverse.ink,
+        inversePrimary = inverse.accent,
         error = p.red.text, onError = p.red.background, errorContainer = p.red.background, onErrorContainer = p.red.text,
     )
     CompositionLocalProvider(LocalPalette provides p, LocalUiSize provides uiSize, LocalDensity provides textDensity) {
@@ -273,8 +294,9 @@ internal fun WealthNavigationBar(tabs: List<String>, selected: Int, icons: List<
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    TabIcon(icons[index], if (active) Turquoise else palette.ink)
-                    Text(title, color = if (active) Turquoise else palette.ink, style = labelStyle, softWrap = false, maxLines = 1, textAlign = TextAlign.Center)
+                    val color = if (active) palette.navigationAccent else palette.ink
+                    TabIcon(icons[index], color)
+                    Text(title, color = color, style = labelStyle, softWrap = false, maxLines = 1, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -287,7 +309,8 @@ internal fun BrandLockup(modifier: Modifier = Modifier) {
     // These rectangles isolate the emblem and the original lettering in Logo.png.
     val emblem = IntOffset(301, 305) to IntSize(641, 453)
     val wordmark = IntOffset(152, 777) to IntSize(947, 149)
-    val ink = LocalPalette.current.ink
+    val palette = LocalPalette.current
+    val ink = palette.ink
     Canvas(modifier.widthIn(max = 148.dp).fillMaxWidth().aspectRatio(6.9f)
         .semantics { contentDescription = "WealthWard" }) {
         fun drawPart(source: Pair<IntOffset, IntSize>, x: Float, width: Float, color: Color, gold: Boolean = false) {
@@ -302,7 +325,7 @@ internal fun BrandLockup(modifier: Modifier = Modifier) {
                 IntSize(width.roundToInt(), height.roundToInt()), colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(matrix))
         }
         drawPart(emblem, 0f, size.width * 0.214f, ink)
-        drawPart(emblem, 0f, size.width * 0.214f, Turquoise, gold = true)
+        drawPart(emblem, 0f, size.width * 0.214f, if (palette.isClassic) Turquoise else palette.accent, gold = true)
         drawPart(wordmark, size.width * 0.272f, size.width * 0.728f, ink)
     }
 }
@@ -313,15 +336,49 @@ internal fun AppearanceSettings(
     uiSize: UiSize,
     select: (Appearance) -> Unit,
     selectSize: (UiSize) -> Unit,
+    colorTheme: ColorTheme = ColorTheme.WEALTHWARD,
+    openThemes: (() -> Unit)? = null,
+    viewSummary: (() -> Unit)? = null,
 ) {
     Panel {
-        Text(localized("Tema"), style = MaterialTheme.typography.titleMedium)
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val p = LocalPalette.current
+        Text(localized("Modo"), style = MaterialTheme.typography.titleMedium)
+        val shape = RoundedCornerShape(10.dp)
+        Row(
+            Modifier.fillMaxWidth().clip(shape).background(p.base).border(1.dp, p.divider, shape)
+                .padding(3.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             Appearance.entries.forEach { mode ->
-                AppearanceChoice(mode.title, mode.detail, selected = mode == current) { select(mode) }
+                val active = mode == current
+                Box(
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
+                        .background(if (active) p.selection.background else Color.Transparent)
+                        .selectable(active, role = Role.RadioButton, onClick = { select(mode) })
+                        .padding(horizontal = 3.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        localized(mode.title), color = if (active) p.selection.text else p.ink,
+                        textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }
+    if (openThemes != null) Panel(
+        Modifier.clickable(role = Role.Button, onClick = openThemes),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(localized("Tema de color"), style = MaterialTheme.typography.titleMedium)
+                Text(localized(colorTheme.title), color = LocalPalette.current.muted, style = MaterialTheme.typography.bodyMedium)
+                ThemeSwatches(colorTheme)
+            }
+            ThemeMarker(selected = false)
+        }
+    }
+    if (viewSummary != null) ThemeSummaryButton(viewSummary)
     Panel {
         Text(localized("Tamaño de interfaz"), style = MaterialTheme.typography.titleMedium)
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -329,6 +386,73 @@ internal fun AppearanceSettings(
                 AppearanceChoice(size.title, size.detail, selected = size == uiSize) { selectSize(size) }
             }
         }
+    }
+}
+
+@Composable
+internal fun ColorThemeSettings(
+    current: ColorTheme,
+    select: (ColorTheme) -> Unit,
+    viewSummary: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(11.dp)
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ColorTheme.entries.forEach { theme ->
+            val active = current == theme
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 78.dp).clip(shape).background(p.panel)
+                    .border(1.dp, if (active) p.accent else p.divider, shape)
+                    .selectable(active, role = Role.RadioButton, onClick = { select(theme) })
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(localized(theme.title), color = p.ink, style = MaterialTheme.typography.titleMedium)
+                    ThemeSwatches(theme)
+                }
+                if (active) Text(localized("Activo"), color = p.accent, style = MaterialTheme.typography.labelMedium)
+                ThemeMarker(active)
+            }
+        }
+    }
+    ThemeSummaryButton(viewSummary)
+}
+
+@Composable
+private fun ThemeSummaryButton(viewSummary: () -> Unit) {
+    OutlinedButton(onClick = viewSummary, modifier = Modifier.fillMaxWidth()) {
+        Text(localized("Ver en Resumen"))
+    }
+}
+
+@Composable
+private fun ThemeSwatches(theme: ColorTheme) {
+    val outline = LocalPalette.current.divider
+    val shape = RoundedCornerShape(4.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        theme.swatches.forEach { swatch ->
+            Box(Modifier.size(16.dp).background(swatch, shape).border(1.dp, outline, shape))
+        }
+    }
+}
+
+@Composable
+private fun ThemeMarker(selected: Boolean) {
+    val color = with(LocalPalette.current) { if (selected) accent else muted }
+    Canvas(Modifier.size(18.dp)) {
+        val points = if (selected) {
+            listOf(Offset(.17f, .51f), Offset(.39f, .73f), Offset(.82f, .27f))
+        } else {
+            listOf(Offset(.36f, .24f), Offset(.61f, .50f), Offset(.36f, .76f))
+        }
+        val path = Path().apply {
+            moveTo(points[0].x * size.width, points[0].y * size.height)
+            lineTo(points[1].x * size.width, points[1].y * size.height)
+            lineTo(points[2].x * size.width, points[2].y * size.height)
+        }
+        drawPath(path, color, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

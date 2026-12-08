@@ -34,11 +34,16 @@ internal const val CARD_PAYMENT_RECEIPT = "cardPaymentReceipt"
 internal val cardPaymentScreens = setOf(CARD_PAYMENT_OPTIONS, CARD_PAYMENT_SOURCE, CARD_PAYMENT_PREVIEW, CARD_PAYMENT_REVIEW, CARD_PAYMENT_RECEIPT)
 internal val CardPaymentBackground = Color(0xFF151515)
 
-private val cardPanel = Color(0xFF202020)
-private val cardOutline = Color(0xFF484542)
-private val cardInk = Color(0xFFEEE3CC)
-private val cardMuted = Color(0xFFC8BDA7)
-private val cardDebt = Color(0xFFF08080)
+private val cardPanel: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF202020), LocalPalette.current.panel)
+private val cardOutline: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF484542), LocalPalette.current.divider)
+private val cardInk: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFFEEE3CC), LocalPalette.current.ink)
+private val cardMuted: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFFC8BDA7), LocalPalette.current.muted)
+private val cardDebt: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFFF08080), LocalPalette.current.red.text)
 
 @Composable
 internal fun FullCardPaymentScreen(
@@ -129,7 +134,7 @@ internal fun FullCardPaymentScreen(
                     } else {
                         Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).paymentSurface(cardPanel, 12),
                             contentAlignment = Alignment.Center) {
-                            PaymentText(localized("Saldo total pagado"), 13, Turquoise, FontWeight.SemiBold)
+                            PaymentText(localized("Saldo total pagado"), 13, LocalPalette.current.classicColor(Turquoise, LocalPalette.current.accent), FontWeight.SemiBold)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -165,7 +170,7 @@ internal fun FullCardPaymentScreen(
                     Column(Modifier.fillMaxWidth().heightIn(min = 235.dp).paymentSurface(cardPanel, 14).padding(14.dp)) {
                         PaymentText(localized("El saldo del banco es distinto"), 16, cardDebt, FontWeight.Bold)
                         Spacer(Modifier.height(24.dp))
-                        PaymentValue(localized("Saldo en WealthWard"), money(due, currency))
+                        PaymentValue(localized("Saldo en WealthWard"), money(due, currency), if (due > 0) cardDebt else cardInk)
                         PaymentValue(localized("Saldo indicado por el banco"), bank)
                         PaymentValue(localized("Diferencia"), difference)
                     }
@@ -184,7 +189,7 @@ internal fun FullCardPaymentScreen(
                         Spacer(Modifier.height(15.dp))
                         PaymentValue(localized("Cuenta de origen"), matchingSource?.name.orEmpty())
                         PaymentValue(localized("Importe a pagar"), money(due, currency))
-                        PaymentValue(localized("Nuevo saldo deudor"), money(0, currency), Turquoise)
+                        PaymentValue(localized("Nuevo saldo deudor"), money(0, currency))
                         Spacer(Modifier.height(12.dp))
                         PaymentText("${card.name} · ${currency.name}", 12, cardMuted)
                     }
@@ -234,7 +239,7 @@ internal fun FullCardPaymentScreen(
                     PaymentText(card.name, 16, weight = FontWeight.Bold)
                     Spacer(Modifier.height(21.dp))
                     PaymentValue(localized("Pago vinculado"), money(expectedDebt, currency))
-                    PaymentValue(localized("Saldo deudor"), money(due, currency), Turquoise)
+                    PaymentValue(localized("Saldo deudor"), money(due, currency), if (due > 0) cardDebt else cardInk)
                     PaymentValue(localized("Crédito disponible"), "${currency.name} ${BigDecimal.valueOf(card.creditLimitMinor, 2).add(BigDecimal.valueOf(card.balanceMinor, 2)).subtract(BigDecimal.valueOf(card.heldMinor, 2)).toPlainString()}")
                 }
                 Spacer(Modifier.height(27.dp))
@@ -248,10 +253,10 @@ private fun negativeMoney(minor: Long, currency: String) = "$currency ${BigDecim
 
 @Composable
 private fun DebtBalance(card: AccountDetail, due: Long) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 115.dp).paymentSurface(Color(0xFF111111), 14).padding(14.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 115.dp).paymentSurface(LocalPalette.current.classicColor(Color(0xFF111111), LocalPalette.current.base), 14).padding(14.dp)) {
         PaymentText(localized("Saldo deudor total"), 13, cardMuted)
         Spacer(Modifier.height(10.dp))
-        PaymentText(money(due, card.currency), 36, if (due > 0) cardDebt else Turquoise, FontWeight.Bold)
+        PaymentText(money(due, card.currency), 36, if (due > 0) cardDebt else cardInk, FontWeight.Bold)
     }
 }
 
@@ -267,14 +272,15 @@ private fun PaymentValue(label: String, value: String, color: Color = cardInk) {
 @Composable
 private fun PaymentButton(label: String, action: () -> Unit, modifier: Modifier = Modifier,
     primary: Boolean = false, enabled: Boolean = true, minHeight: Int = 52) {
-    Box(modifier.heightIn(min = minHeight.dp).paymentSurface(if (primary && enabled) Turquoise else cardPanel, 12,
+    Box(modifier.heightIn(min = minHeight.dp).paymentSurface(if (primary && enabled) LocalPalette.current.classicColor(Turquoise, LocalPalette.current.accent) else cardPanel, 12,
         outlined = !primary || !enabled).clickable(role = Role.Button, enabled = enabled, onClick = action)
         .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        PaymentText(label, 13, if (primary && enabled) CardPaymentBackground else if (enabled) cardInk else cardMuted,
+        PaymentText(label, 13, if (primary && enabled) LocalPalette.current.classicColor(CardPaymentBackground, LocalPalette.current.onAccent) else if (enabled) cardInk else cardMuted,
             FontWeight.SemiBold, align = TextAlign.Center)
     }
 }
 
+@Composable
 private fun Modifier.paymentSurface(fill: Color, radius: Int, outlined: Boolean = true): Modifier {
     val shape = RoundedCornerShape(radius.dp)
     return clip(shape).background(fill).then(if (outlined) Modifier.border(1.dp, cardOutline, shape) else Modifier)

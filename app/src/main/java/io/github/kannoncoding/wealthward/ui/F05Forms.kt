@@ -373,7 +373,8 @@ private fun ConversionCard(label: String, onClick: (() -> Unit)? = null, content
   } catch (e: Exception) { onError(userError(e)) }
  }, enabled = !busy && submission.enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
   colors = if (basicExpense || action == "credit" || primaryAccount) ButtonDefaults.buttonColors(
-   containerColor = Turquoise, contentColor = androidx.compose.ui.graphics.Color(0xFF161616)
+   containerColor = LocalPalette.current.classicColor(Turquoise, LocalPalette.current.accent),
+   contentColor = LocalPalette.current.classicColor(androidx.compose.ui.graphics.Color(0xFF161616), LocalPalette.current.onAccent)
   ) else ButtonDefaults.buttonColors()
  ) { Text(if (busy) localized("Guardando…") else submission.label) }
  pendingExpense?.let { (value, uses) ->

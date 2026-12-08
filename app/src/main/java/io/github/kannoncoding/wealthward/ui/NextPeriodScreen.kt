@@ -42,15 +42,24 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-private val background = Color(0xFF101213)
-private val panel = Color(0xFF202627)
-private val outline = Color(0xFF384345)
-private val ink = Color(0xFFF7F0E6)
-private val muted = Color(0xFFBFCAC8)
-private val ivory = Color(0xFFF5EFE6)
-private val charcoal = Color(0xFF151515)
-private val accent = Color(0xFF13B9B7)
-private val teal = Color(0xFF007D79)
+private val background: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF101213), LocalPalette.current.base)
+private val panel: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF202627), LocalPalette.current.panel)
+private val outline: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF384345), LocalPalette.current.divider)
+private val ink: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFFF7F0E6), LocalPalette.current.ink)
+private val muted: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFFBFCAC8), LocalPalette.current.muted)
+private val ivory: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFFF5EFE6), LocalPalette.current.panel)
+private val charcoal: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF151515), LocalPalette.current.ink)
+private val accent: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF13B9B7), LocalPalette.current.accent)
+private val teal: Color
+    @Composable get() = LocalPalette.current.classicColor(Color(0xFF007D79), LocalPalette.current.accent)
 
 @Composable
 internal fun NextPeriodScreen(
@@ -131,7 +140,7 @@ internal fun NextPeriodScreen(
         }
         if (error.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            AdvanceText(error, 13, 18, color = Color(0xFFF2A6A7))
+            AdvanceText(error, 13, 18, color = LocalPalette.current.classicColor(Color(0xFFF2A6A7), LocalPalette.current.red.text))
         }
         val data = preview
         if (data == null) {
@@ -313,7 +322,7 @@ internal fun NextPeriodScreen(
                     rows.forEachIndexed { index, (label, amount) ->
                         if (index > 0) {
                             Spacer(Modifier.height(9.dp))
-                            HorizontalDivider(color = Color(0xFFD7CDBF))
+                            HorizontalDivider(color = LocalPalette.current.classicColor(Color(0xFFD7CDBF), LocalPalette.current.divider))
                             Spacer(Modifier.height(16.dp))
                         }
                         Row(Modifier.fillMaxWidth()) {
@@ -366,7 +375,7 @@ private fun AdvanceButton(
     Box(modifier.heightIn(min = 48.dp).advancePanel(12, if (primary) accent else panel)
         .then(accessible).clickable(enabled = enabled, role = Role.Button, onClick = action)
         .padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        AdvanceText(label, 13, 18, FontWeight.SemiBold, (if (primary) charcoal else ink).copy(alpha = if(enabled) 1f else .55f))
+        AdvanceText(label, 13, 18, FontWeight.SemiBold, (if (primary) LocalPalette.current.classicColor(Color(0xFF151515), LocalPalette.current.onAccent) else ink).copy(alpha = if(enabled) 1f else .55f))
     }
 }
 

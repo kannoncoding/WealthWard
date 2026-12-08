@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
@@ -64,8 +65,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
  val preferences = remember(context) { context.getSharedPreferences("appearance", 0) }
  var appearance by remember { mutableStateOf(Appearance.entries.firstOrNull { it.name == preferences.getString("mode", null) } ?: Appearance.SYSTEM) }
  var uiSize by remember { mutableStateOf(UiSize.entries.firstOrNull { it.name == preferences.getString("ui_size", null) } ?: UiSize.STANDARD) }
+ var colorTheme by remember {
+  mutableStateOf(ColorTheme.entries.firstOrNull { it.name == preferences.getString("color_theme", null) } ?: ColorTheme.WEALTHWARD)
+ }
  val isDark = appearance == Appearance.DARK || appearance == Appearance.SYSTEM && isSystemInDarkTheme()
- WealthTheme(isDark, uiSize) {
+ WealthTheme(isDark, uiSize, colorTheme) {
   val palette = LocalPalette.current
   val scope = rememberCoroutineScope()
   val repository = container.repository.workspace
@@ -125,9 +129,21 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val cardPaymentActive = screen in cardPaymentScreens
   val nextPeriodActive = screen == "nextPeriod"
   val debtArchiveActive = screen in setOf("sectionDebt", "debtDetail", "debtArchiveHistory", "debtArchiveDetail", "debtArchiveConfirm")
-  val screenDark = cardPaymentActive || nextPeriodActive || debtArchiveActive || if (calculatorActive) calculatorDarkOverride ?: isDark else isDark
+  val classicSpecialScreen = palette.isClassic && (cardPaymentActive || nextPeriodActive || debtArchiveActive)
+  val screenDark = when {
+   calculatorActive -> calculatorDarkOverride ?: isDark
+   classicSpecialScreen -> true
+   else -> isDark
+  }
+  val screenPalette = remember(screenDark, colorTheme) { wealthPalette(screenDark, colorTheme) }
   SideEffect {
    (context as? android.app.Activity)?.window?.let { window ->
+    if (android.os.Build.VERSION.SDK_INT < 35) {
+     @Suppress("DEPRECATION")
+     window.statusBarColor = screenPalette.base.toArgb()
+     @Suppress("DEPRECATION")
+     window.navigationBarColor = screenPalette.gradientEnd.toArgb()
+    }
     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
      isAppearanceLightStatusBars = !screenDark
      isAppearanceLightNavigationBars = !screenDark
@@ -274,6 +290,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    accountId = cardId
    filter = ""
   }
+  fun previewThemeInSummary() {
+   open("")
+   selected = 0
+   accountId = ""
+   filter = ""
+  }
   fun openSummaryRoute(action: String, id: String) {
    if (action == "canonicalAccountDetail") showAccounts(id) else open(action, id)
   }
@@ -355,7 +377,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     failure = ""
     return
    }
-   if (selected == 0 && screen.isEmpty()) (context as? android.app.Activity)?.finish()
+   val returnFromThemePreview = backStack.lastOrNull()?.getOrNull(1) in setOf("sectionAppearance", "sectionColorTheme")
+   if (selected == 0 && screen.isEmpty() && !returnFromThemePreview) (context as? android.app.Activity)?.finish()
    else {
     previousPage()
     success = ""
@@ -550,11 +573,14 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val billsOverview = screen == "sectionBills"
   val aboutConfiguration = screen == ABOUT_CONFIGURATION
   val revisedMenuLayout = compactMenuHome || billsOverview || aboutConfiguration
-  val background = if (cardPaymentActive) SolidColor(CardPaymentBackground) else if (nextPeriodActive || debtArchiveActive) SolidColor(DebtReviewBackground) else if (calculatorActive) {
-   val calculatorBackground = if (screenDark) Color(0xFF151515) else Color(0xFFEEE3CC)
-   SolidColor(calculatorBackground)
-  } else if (revisedMenuLayout || compactWorkspace) SolidColor(if (screenDark) Color(0xFF161616) else Color(0xFFF1E4D1))
-  else Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
+  val background = when {
+   classicSpecialScreen && cardPaymentActive -> SolidColor(CardPaymentBackground)
+   classicSpecialScreen -> SolidColor(DebtReviewBackground)
+   calculatorActive -> SolidColor(screenPalette.base)
+   palette.isClassic && (revisedMenuLayout || compactWorkspace) ->
+    SolidColor(if (screenDark) Color(0xFF161616) else Color(0xFFF1E4D1))
+   else -> Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
+  }
   Scaffold(containerColor = palette.gradientEnd, contentColor = palette.ink, snackbarHost = { SnackbarHost(exportMessages) }, bottomBar = {
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
@@ -585,7 +611,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      val calculatorItems = remember(currentMonth, snapshot, plan, commitmentPlan) {
       calculatorItems(currentMonth, snapshot, plan, commitmentPlan)
      }
-     WealthTheme(screenDark) {
+     WealthTheme(screenDark, colorTheme = colorTheme) {
       CompositionLocalProvider(LocalUiSize provides uiSize) {
        CalculatorScreen(currentMonth, mode, calculatorItems, ready && loadedPlan != null, screenDark, ::back,
         { open("calculatorSelection", it.name) }, { calculatorDarkOverride = !screenDark })
@@ -607,7 +633,9 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      val summaryHome = screen.isEmpty() && selected == 0
      val savingsSection = screen == "sectionFinancialSavings"
      val savingsProjects = screen == "sectionFinancialProjects"
-     val inlineSectionTitle = savingsHome || conversionHome || screen in setOf("sectionBills", "sectionBillsEdit", "sectionMonthPlan")
+     val inlineSectionTitle = savingsHome || conversionHome || screen in setOf(
+      "sectionBills", "sectionBillsEdit", "sectionMonthPlan", "sectionAppearance", "sectionColorTheme",
+     )
      if (savingsHome || conversionHome) Row(Modifier.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.size(44.dp, 48.dp).clickable(enabled = !busy, role = Role.Button, onClick = ::back)
        .semantics { contentDescription = localized("Volver") }, contentAlignment = Alignment.CenterStart) {
@@ -628,7 +656,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        Icon(androidx.compose.ui.res.painterResource(io.github.kannoncoding.wealthward.R.drawable.ic_calculator_back),
         contentDescription = localized("Volver"), tint = palette.ink)
       }
-      Text(if (accountDetail) localized("Detalle de cuenta") else configurationTitle(screen),
+      Text(when {
+       accountDetail -> localized("Detalle de cuenta")
+       screen == "sectionAppearance" -> localized("Apariencia")
+       screen == "sectionColorTheme" -> localized("Tema de color")
+       else -> configurationTitle(screen)
+      },
        style = if (inlineSectionTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
        fontSize = when {
         billsOverview -> (22 / uiSize.fontScale).sp
@@ -798,8 +831,20 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          preferences.edit().putString("ui_size", size.name).apply()
          uiSize = size
         },
+        colorTheme = colorTheme,
+        openThemes = { open("sectionColorTheme") },
+        viewSummary = ::previewThemeInSummary,
        )
        Action("Idioma / Language", menu = true) { open("sectionLanguage") }
+      } else if (screen == "sectionColorTheme") {
+       ColorThemeSettings(
+        current = colorTheme,
+        select = { theme ->
+         preferences.edit().putString("color_theme", theme.name).apply()
+         colorTheme = theme
+        },
+        viewSummary = ::previewThemeInSummary,
+       )
       } else if (screen == "sectionLanguage") {
        LanguageSettings(context)
       } else if (screen.startsWith("section")) {
@@ -858,11 +903,17 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          MovementCategoryFilter(snapshot.categories, movementCategory, Modifier.weight(1f).fillMaxHeight(),
           search = filter, onSearch = { filter = it }) { movementCategory = it }
          val monthAction = if (previousMovementMonth) localized("Ver mes actual") else localized("Ver mes anterior")
+         val monthActionFill = when {
+          !palette.isClassic -> palette.selection.background
+          screenDark -> Color(0xFFEEE3CC)
+          else -> Color(0xFF171B1C)
+         }
          Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
-          .panelShape(if (screenDark) Color(0xFFEEE3CC) else Color(0xFF171B1C), radius = 10)
+          .panelShape(monthActionFill, radius = 10)
           .clickable(role = Role.Button) { previousMovementMonth = !previousMovementMonth }
           .padding(horizontal = 13.dp, vertical = 6.dp), contentAlignment = Alignment.CenterStart) {
-          Text(monthAction, color = LocalPalette.current.base, style = MaterialTheme.typography.labelMedium)
+          Text(monthAction, color = if (palette.isClassic) palette.base else palette.selection.text,
+           style = MaterialTheme.typography.labelMedium)
          }
         }
         GoldClasp()
@@ -1014,6 +1065,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     val amountColor = when {
      !detailed -> palette.balanceColor(account.balanceMinor.compareTo(0L))
      account.balanceMinor < 0 -> palette.cardNegative
+     account.balanceMinor > 0 -> palette.cardPositive
      else -> palette.cardInk
     }
     Text(androidx.compose.ui.text.buildAnnotatedString {
@@ -1071,10 +1123,11 @@ private fun OperationDetail.historyTitle() =
  Box(modifier, propagateMinConstraints = true) {
   val label = categories.firstOrNull { it.id == selected }?.name ?: all
   if (onSearch != null) {
-   val dark = LocalPalette.current.accent == Turquoise
-   val outline = if (dark) Color(0xFF4D463C) else Color(0xFFD8C6B3)
+   val p = LocalPalette.current
+   val outline = if (!p.isClassic) p.divider else if (p.isDark) Color(0xFF4D463C) else Color(0xFFD8C6B3)
+   val fill = if (!p.isClassic) p.panel else if (p.isDark) Color(0xFF262422) else Color(0xFFF8F5EE)
    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    .panelShape(if (dark) Color(0xFF262422) else Color(0xFFF8F5EE), radius = 10)
+    .panelShape(fill, radius = 10)
     .border(1.dp, outline, RoundedCornerShape(10.dp * LocalUiSize.current.spacingScale))
     .clickable(role = Role.Button) { expanded = true }.padding(horizontal = 13.dp, vertical = 6.dp),
     contentAlignment = Alignment.CenterStart) {
@@ -1117,18 +1170,17 @@ private fun OperationDetail.historyTitle() =
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 0.dp)) {
      Text(operation.historyTitle(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-     Text(ledgerDate(effectiveDate), color = if (compact) {
-      if (LocalPalette.current.accent == Turquoise) Color(0xFFC7BBA5) else Color(0xFF655C4E)
-     } else LocalPalette.current.ink, style = if (compact) MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 16.sp) else MaterialTheme.typography.bodySmall)
+     Text(ledgerDate(effectiveDate), color = if (compact) LocalPalette.current.muted else LocalPalette.current.ink,
+      style = if (compact) MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 16.sp) else MaterialTheme.typography.bodySmall)
     }
     Text(amount(displayedAmount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
      color = LocalPalette.current.balanceColor(displayedAmount.compareTo(0L)))
     }
    }
    if (compact) {
-    val dark = LocalPalette.current.accent == Turquoise
-    val fill = if (dark) Color(0xFF202020) else Color(0xFFF8F2E9)
-    val outline = if (dark) Color(0xFF4D463C) else Color(0xFFD8C6B3)
+    val p = LocalPalette.current
+    val fill = if (!p.isClassic) p.panel else if (p.isDark) Color(0xFF202020) else Color(0xFFF8F2E9)
+    val outline = if (!p.isClassic) p.divider else if (p.isDark) Color(0xFF4D463C) else Color(0xFFD8C6B3)
     historyHeader(Modifier.panelShape(fill, radius = 12)
      .border(1.dp, outline, RoundedCornerShape(12.dp * LocalUiSize.current.spacingScale))
      .clickable(role = Role.Button) { expanded = !expanded }.padding(horizontal = 15.dp, vertical = 13.dp))

@@ -12,7 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
@@ -24,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -183,7 +181,7 @@ internal fun MonthlySummary(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(localized("Total {0}", currency), style = MaterialTheme.typography.bodyMedium)
                     Text(ledgerAmount(amount, currency, accountBalance = true), style = MaterialTheme.typography.titleSmall,
-                        color = if (amount.signum() > 0) palette.insetAccent else palette.ink)
+                        color = palette.balanceColor(amount.signum()))
                 }
             }
             if (accounts.isNotEmpty()) GoldClasp()
@@ -278,8 +276,8 @@ private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, d
             if (state != null) {
                 val color = when {
                     dueToday -> palette.orange.text
-                    state -> if (palette.ink.luminance() > .5f) Color(0xFF8BE0A5) else Color(0xFF246940)
-                    else -> palette.red.text
+                    state -> palette.balanceColor(1)
+                    else -> palette.balanceColor(-1)
                 }
                 val glyph = when {
                     dueToday -> "!"
@@ -304,8 +302,9 @@ private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, d
 
 @Composable
 private fun UpcomingClasps() {
+    val ornament = LocalPalette.current.ornament
     Canvas(Modifier.fillMaxWidth().height(18.dp)) {
-        val gold = Color(0xFFAF8A49)
+        val gold = ornament
         val gutter = 8.dp.toPx()
         val available = size.width - gutter * 2
         val outer = available / 3.38f
@@ -332,8 +331,9 @@ private fun UpcomingClasps() {
 
 @Composable
 internal fun GoldClasp(double: Boolean = false) {
+    val ornament = LocalPalette.current.ornament
     Canvas(Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(16.dp)) {
-        val gold = Color(0xFFAF8A49)
+        val gold = ornament
         val x = center.x
         val r = 3.dp.toPx()
         val gap = 9.dp.toPx()
@@ -358,7 +358,6 @@ private fun BalanceCard(
     onClick: (() -> Unit)? = null, detail: @Composable ColumnScope.() -> Unit = {},
 ) {
     val p = LocalPalette.current
-    val dark = p.ink.luminance() > .5f
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.card)
         .then(click).padding(horizontal = 16.dp, vertical = if (available) 14.dp else 12.dp),
@@ -377,8 +376,8 @@ private fun BalanceCard(
         else amounts.entries.sortedBy { it.key.name }.forEachIndexed { index, (currency, amount) ->
             val color = when {
                 !available || amount.signum() == 0 -> p.cardInk
-                amount.signum() < 0 -> if (dark) p.cardNegative else Color(0xFFFFA39B)
-                else -> if (dark) Color(0xFF005954) else p.cardPositive
+                amount.signum() < 0 -> p.cardNegative
+                else -> p.cardPositive
             }
             val size = if (available && index == 0) 30 else 24
             Text(ledgerAmount(amount, currency, accountBalance = available), color = color, style = MaterialTheme.typography.headlineSmall,

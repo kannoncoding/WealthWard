@@ -112,6 +112,7 @@
 !/app/src/main/res/raw/
 !/app/src/main/res/values-v31/
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/Appearance.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/ColorThemes.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountMonth.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/CompactActions.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/LanguageSettings.kt

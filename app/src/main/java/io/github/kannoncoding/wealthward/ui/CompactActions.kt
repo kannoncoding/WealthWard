@@ -54,7 +54,7 @@ internal fun recordAction(title: String, subject: String, enabled: Boolean = tru
 internal fun MovementActions(open: (String, String) -> Unit) {
     val palette = LocalPalette.current
     val spacing = LocalUiSize.current.spacingScale
-    val dark = palette.accent == Turquoise
+    val dark = palette.isDark
     val primary = MovementAction(localized("Registrar gasto"), R.drawable.ic_ww_movement_registrar_gasto, "expense")
     val actions = listOf(
         MovementAction(localized("Registrar ingreso"), R.drawable.ic_ww_movement_registrar_ingreso, "income"),
@@ -65,12 +65,13 @@ internal fun MovementActions(open: (String, String) -> Unit) {
         MovementAction(localized("Conversión de moneda"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
         MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),
     )
-    val fill = if (dark) Color(0xFF242322) else Color(0xFFFAF1E1)
-    val textColor = if (dark) Color(0xFFF6EDDD) else Color(0xFF151515)
-    val iconColor = if (dark) Color(0xFF00BFB7) else Color(0xFF006563)
+    val fill = palette.classicColor(if (dark) Color(0xFF242322) else Color(0xFFFAF1E1), palette.panel)
+    val textColor = palette.classicColor(if (dark) Color(0xFFF6EDDD) else Color(0xFF151515), palette.ink)
+    val iconColor = palette.classicColor(if (dark) Color(0xFF00BFB7) else Color(0xFF006563), palette.accent)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp * spacing)) {
-        MovementActionTile(primary, Modifier.fillMaxWidth().heightIn(min = 54.dp), Color(0xFF00BFB7),
-            Color(0xFF151515), Color(0xFF151515), open)
+        val primaryInk = palette.classicColor(Color(0xFF151515), palette.onAccent)
+        MovementActionTile(primary, Modifier.fillMaxWidth().heightIn(min = 54.dp),
+            palette.classicColor(Color(0xFF00BFB7), palette.accent), primaryInk, primaryInk, open)
         actions.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { action ->
@@ -110,7 +111,7 @@ internal fun AccountActions(actions: List<CompactAction>) {
 internal fun AccountMonthActions(open: (String) -> Unit) {
     val palette = LocalPalette.current
     val spacing = LocalUiSize.current.spacingScale
-    val outline = if (palette.base == Color(0xFF151515)) Color(0xFF8C867B) else Color(0xFF898175)
+    val outline = palette.classicColor(if (palette.base == Color(0xFF151515)) Color(0xFF8C867B) else Color(0xFF898175), palette.actionOutline)
     val shape = RoundedCornerShape(12.dp * spacing)
     val actions = listOf(
         Triple(localized("Gastos y apps del mes"), R.drawable.ic_account_month_receipt, "accountBills"),
@@ -238,3 +239,6 @@ internal fun CompactRecordAction(label: String, enabled: Boolean = true, onClick
         Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }
+
+internal fun WealthPalette.classicColor(classic: Color, themed: Color): Color =
+    if (isClassic) classic else themed

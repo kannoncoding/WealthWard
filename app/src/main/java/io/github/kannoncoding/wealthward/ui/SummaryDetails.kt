@@ -178,11 +178,7 @@ internal fun SummaryDetails(
 @Composable
 internal fun SummaryAmountRow(label: String, amount: BigDecimal?, currency: Currency, onClick: (() -> Unit)? = null) {
     val palette = LocalPalette.current
-    val color = when (amount?.signum()) {
-        -1 -> palette.red.text
-        1 -> palette.insetAccent
-        else -> palette.ink
-    }
+    val color = palette.balanceColor(amount?.signum() ?: 0)
     SummaryRow(label, amount?.let { ledgerAmount(it, currency, accountBalance = true) } ?: "—", color, onClick)
 }
 

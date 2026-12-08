@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.kannoncoding.wealthward.domain.Currency
@@ -102,8 +101,8 @@ internal class CreditPurchaseRecurringLink(
      ImpactRow(localized("Importe aplicado"), appliedMinor?.let { money(it, currency) } ?: "—")
      ImpactRow(localized("Nuevo pendiente"), appliedMinor?.let { money(selected.paymentPendingMinor - it, currency) } ?: "—")
     }
-    ImpactRow(localized("Nueva deuda de tarjeta"), "+ ${money(purchaseMinor, currency)}")
-    ImpactRow(localized("Salida de cuenta bancaria"), money(0, currency), highlight = true)
+    ImpactRow(localized("Nueva deuda de tarjeta"), "+ ${money(purchaseMinor, currency)}", sign = -purchaseMinor.compareTo(0L))
+    ImpactRow(localized("Salida de cuenta bancaria"), money(0, currency))
     if (selected != null && !showAmount) {
      CreditLinkButton(localized("Editar importe aplicado"), !fields.busy) {
       fields.draft.set(amountKey, appliedMinor?.let(::decimal).orEmpty())
@@ -171,14 +170,14 @@ private fun CreditLinkButton(label: String, enabled: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun ImpactRow(label: String, value: String, highlight: Boolean = false) {
+private fun ImpactRow(label: String, value: String, sign: Int = 0) {
  Row(
   Modifier.fillMaxWidth().padding(vertical = 2.dp),
   verticalAlignment = Alignment.CenterVertically,
   horizontalArrangement = Arrangement.spacedBy(8.dp),
  ) {
   Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-  Text(value, color = if (highlight) LocalPalette.current.accent else LocalPalette.current.ink,
+  Text(value, color = LocalPalette.current.balanceColor(sign),
    style = MaterialTheme.typography.labelLarge)
  }
 }
@@ -238,8 +237,8 @@ internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNew
   }
   Panel {
    Text("${receipt.cardName} · ${receipt.currency}", style = MaterialTheme.typography.titleMedium)
-   ImpactRow(localized("Nueva deuda de tarjeta"), "+ ${money(receipt.purchaseMinor, receipt.currency)}")
-   ImpactRow(localized("Salida de cuenta bancaria"), money(0, receipt.currency), highlight = true)
+   ImpactRow(localized("Nueva deuda de tarjeta"), "+ ${money(receipt.purchaseMinor, receipt.currency)}", sign = -receipt.purchaseMinor.compareTo(0L))
+   ImpactRow(localized("Salida de cuenta bancaria"), money(0, receipt.currency))
   }
  }
  Text(localized("La cuenta bancaria se debita al pagar la tarjeta."), style = MaterialTheme.typography.bodyMedium)
@@ -247,8 +246,8 @@ internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNew
  Button(
   onClick = onNewPurchase,
   colors = ButtonDefaults.buttonColors(
-   containerColor = Turquoise,
-   contentColor = Color(0xFF161616),
+   containerColor = LocalPalette.current.classicColor(Turquoise, LocalPalette.current.accent),
+   contentColor = LocalPalette.current.classicColor(androidx.compose.ui.graphics.Color(0xFF161616), LocalPalette.current.onAccent),
   ),
   modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
  ) { Text(localized("Registrar otra compra")) }

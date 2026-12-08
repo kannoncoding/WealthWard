@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
@@ -118,7 +117,7 @@ internal fun AccountOrderPrimaryAction(label: String, enabled: Boolean = true, o
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         shape = RoundedCornerShape(11.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Turquoise, contentColor = Color(0xFF151515)),
+        colors = ButtonDefaults.buttonColors(containerColor = LocalPalette.current.classicColor(Turquoise, LocalPalette.current.accent), contentColor = LocalPalette.current.classicColor(androidx.compose.ui.graphics.Color(0xFF151515), LocalPalette.current.onAccent)),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
