@@ -208,6 +208,7 @@ internal fun AboutConfiguration(back: () -> Unit) {
  ledger: F05Snapshot,
  open: (String,String) -> Unit,
  back: () -> Unit,
+ resetCategoryOrder: () -> Unit = {},
 ) {
  when (screen) {
   "sectionMonthPlan" -> {
@@ -274,8 +275,11 @@ internal fun AboutConfiguration(back: () -> Unit) {
    }
   }
   "sectionCategories" -> {
+   PlanFlowRow(localized("Orden"), value = localized(if (ledger.customCategoryOrder) "Personalizado" else "Alfabético"))
+   Action(localized("Reordenar categorías"), enabled = ledger.categories.size > 1) { open("sectionCategoryOrder", "") }
+   if (ledger.customCategoryOrder) Action(localized("Volver al orden alfabético"), onClick = resetCategoryOrder)
    if (ledger.categories.isEmpty()) Text(localized("Aún no hay categorías."))
-   ledger.categories.sortedBy { categoryKey(it.name) }.forEach { category ->
+   ledger.categories.forEach { category ->
     RecordCard(category.name, "", listOf(recordAction(localized("Editar"), category.name) {
      open("editCategory", category.id)
     }, recordAction(localized("Eliminar"), category.name) {

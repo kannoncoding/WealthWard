@@ -152,6 +152,13 @@ class F07Repository(private val db: WealthDatabase) {
                 val edits = data.optJSONArray("loanEdits") ?: JSONArray().also { data.put("loanEdits", it) }
                 edits.put(row(command, command.requestId))
             }
+            is F07Command.SetDebtCalculatorShare -> {
+                activeDebt(command.debtId)
+                validateDebtCalculatorShare(command.basisPoints)
+                val edits = data.optJSONArray("debtCalculatorShares")
+                    ?: JSONArray().also { data.put("debtCalculatorShares", it) }
+                edits.put(row(command, command.requestId))
+            }
             is F07Command.UpdateDebtMaturity -> {
                 val debt = state.revisedDebt(activeDebt(command.debtId).debt()).withMaturity(command.maturityDate)
                 validateDebt(debt, dao.accounts())
@@ -278,6 +285,7 @@ class F07Repository(private val db: WealthDatabase) {
             .put("action", command.javaClass.simpleName)
             .put("subjectId", when (command) {
                 is F07Command.EditLoan -> command.debt.id
+                is F07Command.SetDebtCalculatorShare -> command.debtId
                 is F07Command.ArchiveDebt -> command.debtId
                 else -> command.requestId
             })
@@ -300,10 +308,16 @@ class F07Repository(private val db: WealthDatabase) {
     private fun row(value: Any, request: String) = (canonicalPlanning(value) as JSONObject).put("requestId", request)
 }
 
-private fun JSONObject.debtStatuses(): List<DebtStatus> = commitments().f07Rows("debts").filter { it.isNull("archive") }.map { row ->
-    val original = row.debt()
-    val entries = commitments().debtEntries(original.id)
-    debtStatus(debtSchedule(original, entries), entries)
+private fun JSONObject.debtStatuses(): List<DebtStatus> {
+    val data = commitments()
+    val shares = data.debtCalculatorShares().map { it.debtCalculatorShare() }.associateBy { it.debtId }
+    return data.f07Rows("debts").filter { it.isNull("archive") }.map { row ->
+        val original = row.debt()
+        val entries = data.debtEntries(original.id)
+        val status = debtStatus(debtSchedule(original, entries), entries)
+        val share = shares[original.id]
+        if (share == null) status else status.copy(calculatorShareBasisPoints = share.basisPoints)
+    }
 }
 
 internal fun validateLoanEdit(previous: Debt, debt: Debt, entries: List<DebtEntry>, accounts: List<AccountEntity>) {
@@ -340,6 +354,7 @@ internal fun validateDebt(debt: Debt, accounts: List<AccountEntity>) {
     if (debt.openingMinor <= 0) f07Invalid("Opening principal must be positive.")
     if (debt.installmentMinor <= 0) f07Invalid("Installment amount must be positive.")
     if (debt.finalInstallmentMinor?.let { it <= 0 } == true) f07Invalid("Final installment must be positive.")
+    validateDebtCalculatorShare(debt.ownShareBasisPoints)
     if (debt.intervalMonths !in 1..12) f07Invalid("Choose a valid payment frequency.")
     if (debt.remainingMonths !in 1..debtInstallmentLimit(debt.intervalMonths)) f07Invalid(DEBT_TERM_LIMIT)
     val charges = debt.installmentChargesMinor ?: 0
@@ -375,6 +390,10 @@ internal fun validateDebt(debt: Debt, accounts: List<AccountEntity>) {
             f07Invalid("Choose a payment account in the debt currency.")
         }
     }
+}
+
+internal fun validateDebtCalculatorShare(basisPoints: Int?) {
+    if (basisPoints?.let { it !in 0..10000 } == true) f07Invalid("Invalid own contribution percentage.")
 }
 
 internal fun validateDebtPayment(payment: DebtPayment, debt: Debt, remaining: Long, accounts: List<AccountEntity>) {

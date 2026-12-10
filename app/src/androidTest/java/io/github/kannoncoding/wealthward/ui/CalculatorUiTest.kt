@@ -12,10 +12,14 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.filters.SdkSuppress
@@ -28,6 +32,31 @@ import org.junit.Test
 
 class CalculatorUiTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun otherListCanBeSavedEditedReopenedAndDeleted() {
+        show(CalculatorMode.OTHER, dark = false)
+        val name = "Lista temporal ${System.nanoTime()}"
+        ui.onNodeWithText("Nueva lista").performClick()
+        ui.onNodeWithContentDescription("Lista · Nombre de la lista").performTextReplacement(name)
+        ui.onNodeWithContentDescription("Gasto 1 · Nombre").performTextReplacement("Renta")
+        ui.onNodeWithContentDescription("Gasto 1 · Monto (₡)").performTextReplacement("100")
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Guardar lista"))
+        ui.onNodeWithText("Guardar lista").performClick()
+        ui.onAllNodesWithText("₡100")[0].assertIsDisplayed()
+        ui.onNodeWithText("Editar gastos").performClick()
+        ui.onNodeWithContentDescription("Gasto 1 · Monto (₡)").performTextReplacement("150")
+        ui.onNode(hasScrollAction()).performScrollToNode(hasText("Guardar cambios"))
+        ui.onNodeWithText("Guardar cambios").performClick()
+        ui.onAllNodesWithText("₡150")[0].assertIsDisplayed()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.onNodeWithText(name).performScrollTo().performClick()
+        ui.onAllNodesWithText("₡150")[0].assertIsDisplayed()
+        ui.onNodeWithContentDescription("Volver").performClick()
+        ui.onNodeWithText("Eliminar").performClick()
+        ui.onNodeWithText("¿Eliminar la lista «$name»?").assertIsDisplayed()
+        ui.onNode(hasText("Eliminar") and hasAnyAncestor(isDialog())).performClick()
+        ui.onNodeWithText(name).assertDoesNotExist()
+    }
 
     @Test fun debtsSelectCardsIndividuallyOrTogetherAndKeepLoanAlternatives() {
         show(CalculatorMode.DEBTS, dark = false)
@@ -101,6 +130,7 @@ class CalculatorUiTest {
 
     @Test fun otherExpensesSelectAllOnFinishAndKeepDraftWhenEditing() {
         show(CalculatorMode.OTHER, dark = true)
+        ui.onNodeWithText("Nueva lista").performClick()
         ui.onNodeWithText("Finalizar lista").assertIsNotEnabled()
         ui.onNodeWithText("USD").performClick().assertIsSelected()
         ui.onNodeWithContentDescription("Gasto 1 · Nombre").performTextReplacement("Transporte")

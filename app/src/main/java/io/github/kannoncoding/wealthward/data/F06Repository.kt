@@ -794,7 +794,7 @@ internal fun canonicalPlanning(value:Any?):Any = when(value) {
      "maturityDate" -> field.get(value) == null
      "estimateTermFromBalance" -> field.get(value) == false
      "estimatedOpeningPrincipal" -> field.get(value) == false
-     "installmentChargesMinor" -> field.get(value) == null
+     "installmentChargesMinor", "ownShareBasisPoints" -> field.get(value) == null
      else -> false
     }
     is SavingGoal -> field.name == "extraIncomeId" && value.extraIncomeId == null

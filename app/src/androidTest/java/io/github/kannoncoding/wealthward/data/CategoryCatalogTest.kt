@@ -15,6 +15,36 @@ import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class CategoryCatalogTest {
+ @Test fun customOrderSurvivesRenameAndRestoreAndCanBeReset(): Unit = runBlocking {
+  val context = ApplicationProvider.getApplicationContext<Context>()
+  val db = Room.inMemoryDatabaseBuilder(context, WealthDatabase::class.java).build()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.execute(F05Command.CreateAccount("open", "cash", "cash", "Cash", Currency.CRC, "CASH", 10_000, "2026-01-01"))
+   for ((id, name) in listOf("food" to "Comida", "rent" to "Alquiler", "transport" to "Bus")) {
+    ledger.execute(F05Command.Record(id, "cash", "EXPENSE", 100, "2026-01-02", name, name))
+   }
+   val alphabetical = ledger.snapshot()
+   assertEquals(listOf("Alquiler", "Bus", "Comida"), alphabetical.categories.map { it.name })
+   val custom = alphabetical.categories.reversed().map { it.id }
+   ledger.execute(F05Command.ReorderCategories("order", custom))
+   ledger.execute(F05Command.RenameCategory("rename", custom.first(), "Supermercado"))
+   ledger.execute(F05Command.Record("other", "cash", "EXPENSE", 100, "2026-01-02", "Otro", "Agua"))
+   val saved = ledger.snapshot()
+   assertTrue(saved.customCategoryOrder)
+   assertEquals(listOf("Supermercado", "Bus", "Alquiler", "Agua"), saved.categories.map { it.name })
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(saved, ledger.snapshot())
+   ledger.execute(F05Command.ResetCategoryOrder("reset"))
+   val reset = ledger.snapshot()
+   assertEquals(false, reset.customCategoryOrder)
+   assertEquals(listOf("Agua", "Alquiler", "Bus", "Supermercado"), reset.categories.map { it.name })
+   assertEquals(saved.accounts, reset.accounts)
+   assertEquals(saved.operations, reset.operations)
+  } finally { db.close() }
+ }
+
  @Test fun renameUpdatesHistoricalReferencesAndKeepsBalancesThroughRestore(): Unit = runBlocking {
   val context = ApplicationProvider.getApplicationContext<Context>()
   val db = Room.inMemoryDatabaseBuilder(context, WealthDatabase::class.java).build()

@@ -49,9 +49,17 @@ internal fun JSONObject.debt() = Debt(
     if (has("intervalMonths")) int("intervalMonths") else 1,
     f07Text("maturityDate"), optBoolean("estimateTermFromBalance"),
     optBoolean("estimatedOpeningPrincipal"), f07OptionalLong("installmentChargesMinor"),
+    optionalInt("ownShareBasisPoints"),
 )
 internal fun JSONObject.debtMaturityEdits(): List<JSONObject> =
     if (has("debtMaturityEdits")) f07Rows("debtMaturityEdits") else emptyList()
+
+internal fun JSONObject.debtCalculatorShares(): List<JSONObject> =
+    if (has("debtCalculatorShares")) f07Rows("debtCalculatorShares") else emptyList()
+
+internal fun JSONObject.debtCalculatorShare() = F07Command.SetDebtCalculatorShare(
+    getString("requestId"), getString("debtId"), optionalInt("basisPoints"),
+)
 
 internal fun debtDate(value: String, error: String): LocalDate = try {
     LocalDate.parse(value)

@@ -59,8 +59,9 @@ internal fun AccountMonthlyBills(
                 Text(localized("Mi aporte: {0}", ownAmount) + if (percent == null) "" else " · $percent%")
                 Text(localized("Total compartido: {0}", money(bill.paymentTotalMinor, bill.currency)))
             } else Text(localized("Total ") + money(bill.paymentTotalMinor, bill.currency))
+            val palette = LocalPalette.current
             Text(if (pending) localized("Pendiente ") + money(bill.paymentPendingMinor, bill.currency) else localized("Pagado"),
-                color = LocalPalette.current.balanceColor(if (pending) -1 else 1),
+                color = if (pending) palette.balanceColor(-1) else if (palette.isDark) positiveDark else positiveLight,
                 style = MaterialTheme.typography.labelLarge)
         }
     }

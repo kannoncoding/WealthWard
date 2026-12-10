@@ -4,8 +4,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
 internal enum class ColorTheme(val title: String, val swatches: List<Color>) {
-    WEALTHWARD("WealthWard clásico", listOf(
+    WEALTHWARD("WealthWard Clásico", listOf(
         Color(0xFF151515), Color(0xFFEEE3CC), Color(0xFF00C2B5), Color(0xFFF1E4D1), Color(0xFFF4EAD8),
+    )),
+    WEALTHWARD_GOLD("WealthWard Gold", listOf(
+        Color(0xFF151515), Color(0xFFEEE3CC), Color(0xFF745619), Color(0xFFD4B577), Color(0xFFF4EAD8),
     )),
     AURORA_NIGHT("Aurora Night", listOf(
         Color(0xFF0A0E2E), Color(0xFF3A2380), Color(0xFF2FD3B5), Color(0xFF7CF0C8), Color(0xFFB49CFF),

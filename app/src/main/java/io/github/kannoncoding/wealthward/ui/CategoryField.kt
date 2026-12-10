@@ -2,9 +2,14 @@ package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,13 +26,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -114,7 +125,7 @@ internal fun Fields.category(
             containerColor = palette.panel,
             tonalElevation = 0.dp,
         ) {
-            categories.sortedBy { categoryKey(it.name) }.forEach { category ->
+            categories.forEach { category ->
                 val isSelected = exact?.id == category.id
                 DropdownMenuItem(
                     text = {
@@ -160,4 +171,76 @@ internal fun Fields.category(
             accepted = selected
         }
     }
+}
+
+@Composable
+internal fun CategoryOrder(
+    categories: List<LedgerCategory>,
+    savedOrder: List<String>,
+    busy: Boolean,
+    onSave: (List<String>) -> Unit,
+) {
+    val byId = categories.associateBy { it.id }
+    val initial = (savedOrder.filter(byId::containsKey) + byId.keys).distinct()
+    var order by rememberSaveable { mutableStateOf(ArrayList(initial)) }
+    val visible = (order.filter(byId::containsKey) + byId.keys).distinct()
+    val palette = LocalPalette.current
+
+    fun move(id: String, direction: Int): Boolean {
+        val current = (order.filter(byId::containsKey) + byId.keys).distinct()
+        val index = current.indexOf(id)
+        val destination = index + direction
+        if (index < 0 || destination !in current.indices) return false
+        order = ArrayList(current).apply { add(destination, removeAt(index)) }
+        return true
+    }
+
+    Text(localized("Arrastrá las categorías para cambiar el orden."),
+        color = palette.muted, style = MaterialTheme.typography.bodyMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        visible.forEachIndexed { index, id ->
+            key(id) {
+                var rowHeight by remember { mutableIntStateOf(0) }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                        .onSizeChanged { rowHeight = it.height }
+                        .panelShape(radius = 11)
+                        .semantics(mergeDescendants = true) {
+                            customActions = buildList {
+                                if (!busy && index > 0) add(CustomAccessibilityAction(localized("Subir categoría")) { move(id, -1) })
+                                if (!busy && index < visible.lastIndex) add(CustomAccessibilityAction(localized("Bajar categoría")) { move(id, 1) })
+                            }
+                        }.padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(byId.getValue(id).name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Box(
+                        Modifier.size(48.dp).pointerInput(id, busy, rowHeight, byId.keys) {
+                            if (busy || rowHeight == 0) return@pointerInput
+                            val distance = rowHeight + 12.dp.toPx()
+                            var remaining = 0f
+                            detectDragGestures(onDragStart = { remaining = 0f }) { change, amount ->
+                                change.consume()
+                                remaining += amount.y
+                                while (remaining >= distance && move(id, 1)) remaining -= distance
+                                while (remaining <= -distance && move(id, -1)) remaining += distance
+                                remaining = remaining.coerceIn(-distance, distance)
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(Modifier.size(20.dp)) {
+                            for (column in 1..2) for (row in 1..3) {
+                                drawCircle(
+                                    palette.muted, 1.2.dp.toPx(),
+                                    Offset(size.width * (column + 1) / 5f, size.height * row / 4f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    AccountOrderPrimaryAction(localized("Guardar orden"), enabled = !busy && visible.isNotEmpty()) { onSave(visible) }
 }

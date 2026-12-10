@@ -97,6 +97,7 @@ internal fun debtEstimateExplanation(mode: String, amortization: DebtAmortizatio
     add(recordAction(localized("Editar vencimiento"), debt.name) { open("f07maturity", debt.id) })
    }
    add(recordAction(localized("Verificar saldo"), debt.name) { open("f07verify", debt.id) })
+   add(recordAction(localized("Editar aporte en calculadora"), debt.name) { open("f07debtShare", debt.id) })
    if (status.principalMinor > 0) {
     add(recordAction(localized("Registrar abono extraordinario"), debt.name) { open("f07extra", debt.id) })
    }

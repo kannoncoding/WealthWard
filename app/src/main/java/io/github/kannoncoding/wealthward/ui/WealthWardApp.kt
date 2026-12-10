@@ -419,6 +419,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      } else if (command is F05Command.ArchiveAccount && command.delete) {
       previousPage()
       success = localized("Cuenta eliminada. El historial se conserva.")
+     } else if (command is F05Command.ReorderCategories) {
+      previousPage()
+     } else if (command is F05Command.ResetCategoryOrder) {
+      success = localized("Orden alfabético restaurado.")
      } else if (command is F05Command.ReorderAccounts) {
       previousPage()
       val firstExpenseAccount = command.accountIds.firstOrNull { id ->
@@ -635,6 +639,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      val savingsProjects = screen == "sectionFinancialProjects"
      val inlineSectionTitle = savingsHome || conversionHome || screen in setOf(
       "sectionBills", "sectionBillsEdit", "sectionMonthPlan", "sectionAppearance", "sectionColorTheme",
+      "sectionCategories", "sectionCategoryOrder",
      )
      if (savingsHome || conversionHome) Row(Modifier.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.size(44.dp, 48.dp).clickable(enabled = !busy, role = Role.Button, onClick = ::back)
@@ -660,6 +665,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        accountDetail -> localized("Detalle de cuenta")
        screen == "sectionAppearance" -> localized("Apariencia")
        screen == "sectionColorTheme" -> localized("Tema de color")
+       screen == "sectionCategoryOrder" -> localized("Reordenar categorías")
        else -> configurationTitle(screen)
       },
        style = if (inlineSectionTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
@@ -847,8 +853,13 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        )
       } else if (screen == "sectionLanguage") {
        LanguageSettings(context)
+      } else if (screen == "sectionCategoryOrder") {
+       CategoryOrder(snapshot.categories, snapshot.savedCategoryOrder, busy) { ids ->
+        submit(F05Command.ReorderCategories(newId(), ids))
+       }
       } else if (screen.startsWith("section")) {
-       ConfigurationSection(screen, occurrenceMonth, { occurrenceMonth = it }, plan, commitmentPlan, snapshot, ::open, back = ::back)
+       ConfigurationSection(screen, occurrenceMonth, { occurrenceMonth = it }, plan, commitmentPlan, snapshot, ::open,
+        back = ::back, resetCategoryOrder = { submit(F05Command.ResetCategoryOrder(newId())) })
       } else if (screen == "f08") {
        ProjectionScreen(planningMonth, projection, projectionSettings, {
         val updated = it

@@ -68,10 +68,11 @@ internal fun rememberCalculatorImageDownload(
     alternatives: Set<String>,
     totals: Map<Currency, BigInteger>,
     dark: Boolean,
+    fullRows: Set<String> = emptySet(),
 ): () -> Unit {
     val theme = LocalPalette.current.colorTheme
     return rememberCalculatorImageDownload {
-        if (selected.isEmpty()) null else calculatorSelectionImage(mode, selected, alternatives, totals, dark, theme)
+        if (selected.isEmpty()) null else calculatorSelectionImage(mode, selected, alternatives, totals, dark, theme, fullRows)
     }
 }
 
@@ -82,6 +83,7 @@ internal fun calculatorSelectionImage(
     totals: Map<Currency, BigInteger>,
     dark: Boolean,
     theme: ColorTheme = ColorTheme.WEALTHWARD,
+    fullRows: Set<String> = emptySet(),
 ): CalculatorImage {
     val currencies = listOf(Currency.CRC, Currency.USD).filter { it in totals }
     return CalculatorImage(
@@ -91,11 +93,15 @@ internal fun calculatorSelectionImage(
             else -> localized("CRC · Colones   /   USD · Dólares")
         },
         entries = selected.map { item ->
-            val amount = item.amount(item.id in alternatives)
+            val useFull = item.id in fullRows
+            val amount = item.amount(item.id in alternatives, useFull)
             CalculatorImageEntry(
                 name = item.name,
                 amount = imageAmount(amount.minor, item.currency),
-                variant = if (item.alternative != null) localized(amount.label) else "",
+                variant = listOfNotNull(
+                    amount.label.takeIf { item.alternative != null }?.let { localized(it) },
+                    if (item.shared) localized(if (useFull) "Importe total" else "Mi aporte") else null,
+                ).joinToString(" · "),
             )
         },
         totalLabel = localized("Total seleccionado"),
@@ -216,7 +222,7 @@ internal data class CalculatorImage(
                 write(context, destination, image)
                 return
             }
-            check(Build.VERSION.SDK_INT >= 29)
+            if (Build.VERSION.SDK_INT < 29) throw IOException("Downloads destination unavailable")
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, calculatorImageFilename())

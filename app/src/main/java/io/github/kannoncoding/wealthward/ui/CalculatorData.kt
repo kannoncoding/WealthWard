@@ -9,6 +9,7 @@ import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.Recurrence
 import io.github.kannoncoding.wealthward.domain.ReserveFundKind
 import java.math.BigInteger
+import java.math.RoundingMode
 
 internal enum class CalculatorGroup(val label: String) {
     EXPENSES("Gastos y Suscripciones"),
@@ -28,8 +29,17 @@ internal data class CalculatorItem(
     val currency: Currency,
     val primary: CalculatorAmount,
     val alternative: CalculatorAmount? = null,
+    val fullPrimary: CalculatorAmount? = null,
+    val fullAlternative: CalculatorAmount? = null,
 ) {
-    fun amount(useAlternative: Boolean) = if (useAlternative) alternative ?: primary else primary
+    val shared: Boolean get() = fullPrimary != null
+
+    fun amount(useAlternative: Boolean, useFull: Boolean = false): CalculatorAmount {
+        if (useAlternative && alternative != null) {
+            return if (useFull) fullAlternative ?: alternative else alternative
+        }
+        return if (useFull) fullPrimary ?: primary else primary
+    }
 }
 
 internal fun calculatorItems(
@@ -49,16 +59,20 @@ internal fun calculatorItems(
                 else -> "Gasto programado"
             }
             val minor = if (it.linkedCreditPaidMinor > 0) it.pendingMinor else it.confirmedMinor ?: it.expectedMinor
+            val full = if (it.linkedCreditPaidMinor > 0) it.paymentPendingMinor else it.paymentTotalMinor
             add(CalculatorItem("expense:${it.templateId}:${it.nominalMonth}:${it.slot}", CalculatorGroup.EXPENSES, it.name, detail,
-                it.currency, CalculatorAmount("", minor)))
+                it.currency, CalculatorAmount("", minor), fullPrimary = CalculatorAmount("", full).takeIf { _ -> it.shared }))
         }
     val installments = commitments.installments.filter { it.nominalMonth == month }.associateBy { it.templateId }
     commitments.debts.forEach { status ->
         val debt = status.debt
         val installment = installments[debtAccount(debt.id)]?.paymentTotalMinor ?: 0L
+        val installmentAmount = CalculatorAmount("Cuota del mes", installment)
+        val balanceAmount = CalculatorAmount("Saldo pendiente", status.principalMinor)
+        val share = status.calculatorShareBasisPoints
         add(CalculatorItem("debt:${debt.id}", CalculatorGroup.DEBTS, debt.name, "Deuda", debt.currency,
-            CalculatorAmount("Cuota del mes", installment),
-            CalculatorAmount("Saldo pendiente", status.principalMinor)))
+            installmentAmount.ownShare(share), balanceAmount.ownShare(share),
+            installmentAmount.takeIf { share != null }, balanceAmount.takeIf { share != null }))
     }
     ledger.accounts.filter {
         it.kind == "LIABILITY" && !it.archived && !it.hiddenFromSummary && it.balanceMinor < 0
@@ -83,5 +97,10 @@ internal fun calculatorItems(
 
 internal fun calculatorTotal(
     items: List<CalculatorItem>, selected: Set<String>, alternatives: Set<String>,
+    fullRows: Set<String> = emptySet(),
 ): Map<Currency, BigInteger> = items.distinctBy { it.id }.filter { it.id in selected }.groupingBy { it.currency }
-    .fold(BigInteger.ZERO) { sum, item -> sum + item.amount(item.id in alternatives).minor }
+    .fold(BigInteger.ZERO) { sum, item -> sum + item.amount(item.id in alternatives, item.id in fullRows).minor }
+
+private fun CalculatorAmount.ownShare(basisPoints: Int?): CalculatorAmount = if (basisPoints == null) this else
+    copy(minor = (minor.toBigDecimal() * basisPoints.toBigDecimal().movePointLeft(4))
+        .setScale(0, RoundingMode.HALF_UP).toBigIntegerExact())

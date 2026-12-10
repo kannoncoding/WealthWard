@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +54,8 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal enum class CalculatorMode(val label: String, val detail: String, val group: CalculatorGroup? = null) {
     ALL("Calcular todo", "Gastos, deudas y ahorros"),
@@ -227,10 +232,43 @@ private val Currency.calculatorSymbol get() = if (this == Currency.CRC) "₡" el
 private fun Currency.otherCalculatorNumber(amount: BigInteger): String =
     ledgerAmount(BigDecimal(amount, 2), this)
 
+private data class SavedOtherList(
+    val id: String, val name: String, val currency: Currency, val expenses: List<OtherExpenseDraft>,
+)
+
+private fun readOtherLists(json: String?): List<SavedOtherList> = runCatching {
+    val array = JSONArray(json ?: "[]")
+    List(array.length()) { index ->
+        val entry = array.getJSONObject(index)
+        val rows = entry.getJSONArray("expenses")
+        SavedOtherList(entry.getString("id"), entry.getString("name"), Currency.valueOf(entry.getString("currency")),
+            List(rows.length()) { row ->
+                val expense = rows.getJSONObject(row)
+                OtherExpenseDraft(row, expense.getString("name"), expense.getString("amount"))
+            })
+    }.filter { it.name.isNotBlank() && it.expenses.isNotEmpty() && it.expenses.all { row ->
+        row.name.isNotBlank() && row.minor != null
+    } }
+}.getOrDefault(emptyList())
+
+private fun List<SavedOtherList>.asJson(): String = JSONArray(map { entry ->
+    JSONObject().put("id", entry.id).put("name", entry.name).put("currency", entry.currency.name)
+        .put("expenses", JSONArray(entry.expenses.map { expense ->
+            JSONObject().put("name", expense.name).put("amount", expense.amount)
+        }))
+}).toString()
+
 @Composable
 private fun OtherCalculatorScreen(dark: Boolean, onBack: () -> Unit, toggleAppearance: () -> Unit) {
     val p = LocalPalette.current
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("calculator_lists", 0) }
+    var saved by remember(preferences) { mutableStateOf(readOtherLists(preferences.getString("lists", null))) }
+    var library by rememberSaveable { mutableStateOf(true) }
+    var editingId by rememberSaveable { mutableStateOf("") }
+    var listName by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by rememberSaveable { mutableStateOf("") }
     var draft by rememberSaveable(stateSaver = otherExpenseSaver) {
         mutableStateOf<List<OtherExpenseDraft>>(listOf(OtherExpenseDraft(0)))
     }
@@ -241,8 +279,39 @@ private fun OtherCalculatorScreen(dark: Boolean, onBack: () -> Unit, toggleAppea
     val currency = Currency.valueOf(currencyName)
     val entered = draft.filterNot { it.empty }
     val canFinish = entered.isNotEmpty() && entered.all { it.name.isNotBlank() && it.minor != null }
-    val back = { if (result) result = false else onBack() }
-    BackHandler(enabled = result, onBack = back)
+    fun persist(lists: List<SavedOtherList>) {
+        preferences.edit().putString("lists", lists.asJson()).apply()
+        saved = lists
+    }
+    fun openList(entry: SavedOtherList?, showResult: Boolean) {
+        editingId = entry?.id.orEmpty()
+        listName = entry?.name.orEmpty()
+        currencyName = (entry?.currency ?: Currency.CRC).name
+        draft = entry?.expenses ?: listOf(OtherExpenseDraft(0))
+        nextId = (draft.maxOfOrNull { it.id } ?: 0) + 1
+        selection = ArrayList(if (showResult) draft.map { it.id } else emptyList())
+        result = showResult
+        library = false
+    }
+    val back = {
+        when {
+            library -> onBack()
+            result && editingId.isEmpty() -> result = false
+            else -> library = true
+        }
+    }
+    BackHandler(enabled = !library, onBack = back)
+    saved.firstOrNull { it.id == pendingDelete }?.let { target ->
+        AlertDialog(onDismissRequest = { pendingDelete = "" },
+            title = { Text(localized("Eliminar lista")) },
+            text = { Text(localized("¿Eliminar la lista «{0}»?", target.name)) },
+            confirmButton = { TextButton(onClick = {
+                persist(saved.filterNot { it.id == target.id })
+                pendingDelete = ""
+            }) { Text(localized("Eliminar")) } },
+            dismissButton = { TextButton(onClick = { pendingDelete = "" }) { Text(localized("Cancelar")) } },
+        )
+    }
 
     Column(Modifier.fillMaxSize().background(p.base).imePadding()) {
         Row(
@@ -258,7 +327,36 @@ private fun OtherCalculatorScreen(dark: Boolean, onBack: () -> Unit, toggleAppea
                 toggleAppearance,
             )
         }
-        if (result) {
+        if (library) {
+            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    CalculatorText(localized("Listas guardadas"), 18, p.ink, weight = FontWeight.Bold)
+                    Spacer(Modifier.height(16.dp))
+                    CalculatorAction(localized("Nueva lista"), { openList(null, false) }, primary = true)
+                }
+                if (saved.isEmpty()) item {
+                    CalculatorText(localized("Aún no hay listas guardadas."), 14, p.muted)
+                }
+                items(saved, key = { it.id }) { entry ->
+                    Column(Modifier.fillMaxWidth().calculatorPanel(12, p.panel, p.divider).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { openList(entry, true) }
+                            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CalculatorText(entry.name, 16, p.ink, Modifier.weight(1f), FontWeight.SemiBold)
+                            CalculatorText(entry.currency.name, 13, p.muted)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                CalculatorAction(localized("Editar"), { openList(entry, false) })
+                            }
+                            Box(Modifier.weight(1f)) {
+                                CalculatorAction(localized("Eliminar"), { pendingDelete = entry.id })
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (result) {
             OtherCalculatorResult(currency, entered, selection.toSet(), dark, onEdit = { result = false }) { id, checked ->
                 selection = ArrayList(if (checked) selection + id else selection - id)
             }
@@ -267,6 +365,18 @@ private fun OtherCalculatorScreen(dark: Boolean, onBack: () -> Unit, toggleAppea
                 currency = currency,
                 draft = draft,
                 canFinish = canFinish,
+                listName = listName,
+                onName = { listName = it },
+                editing = editingId.isNotEmpty(),
+                onSave = {
+                    focusManager.clearFocus()
+                    val entry = SavedOtherList(editingId.ifEmpty(::newId), listName.trim(), currency,
+                        entered.mapIndexed { index, expense -> expense.copy(id = index, name = expense.name.trim()) })
+                    val exists = saved.any { it.id == entry.id }
+                    persist(if (exists) saved.map { if (it.id == entry.id) entry else it } else listOf(entry) + saved)
+                    openList(entry, showResult = true)
+                },
+                onCancel = { library = true },
                 onCurrency = { currencyName = it.name },
                 onChange = { changed -> draft = draft.map { if (it.id == changed.id) changed else it } },
                 onAdd = { draft = draft + OtherExpenseDraft(nextId++) },
@@ -287,6 +397,11 @@ private fun OtherCalculatorForm(
     currency: Currency,
     draft: List<OtherExpenseDraft>,
     canFinish: Boolean,
+    listName: String,
+    onName: (String) -> Unit,
+    editing: Boolean,
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
     onCurrency: (Currency) -> Unit,
     onChange: (OtherExpenseDraft) -> Unit,
     onAdd: () -> Unit,
@@ -301,6 +416,8 @@ private fun OtherCalculatorForm(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val nameLabel = localized("Nombre de la lista")
+                OtherCalculatorField(nameLabel, localized("Lista"), listName, onValueChange = onName)
                 CalculatorText(localized("MONEDA DE LA LISTA · {0}", currency.name), 11, p.accent, weight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Currency.entries.forEach { choice ->
@@ -348,6 +465,9 @@ private fun OtherCalculatorForm(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CalculatorAction(localized("Agregar otro gasto"), onAdd)
                 CalculatorAction(localized("Finalizar lista"), onFinish, primary = true, enabled = canFinish)
+                CalculatorAction(localized(if (editing) "Guardar cambios" else "Guardar lista"), onSave,
+                    enabled = canFinish && listName.isNotBlank())
+                CalculatorAction(localized("Cancelar"), onCancel)
             }
         }
     }
@@ -486,18 +606,21 @@ private fun CalculatorAction(label: String, action: () -> Unit, primary: Boolean
 private fun ColumnScope.CalculatorSelection(mode: CalculatorMode, items: List<CalculatorItem>, ready: Boolean, dark: Boolean) {
     var checked by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var alternate by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var full by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val selected = checked.toSet()
     val alternatives = alternate.toSet()
-    val totals = calculatorTotal(items, selected, alternatives)
+    val fullRows = full.toSet()
+    val totals = calculatorTotal(items, selected, alternatives, fullRows)
     val visibleGroups = mode.group?.let(::listOf)
         ?: listOf(CalculatorGroup.DEBTS, CalculatorGroup.EXPENSES, CalculatorGroup.SAVINGS)
     val groups = items.groupBy { it.group }
     val selectedRows = if (ready) visibleGroups.flatMap { groups[it].orEmpty() }
         .filter { it.id in selected }.distinctBy { it.id } else emptyList()
-    val download = rememberCalculatorImageDownload(mode, selectedRows, alternatives, totals, dark)
+    val download = rememberCalculatorImageDownload(mode, selectedRows, alternatives, totals, dark, fullRows)
     CalculatorTotals(totals, clear = {
         checked = arrayListOf()
         alternate = arrayListOf()
+        full = arrayListOf()
     })
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -530,9 +653,10 @@ private fun ColumnScope.CalculatorSelection(mode: CalculatorMode, items: List<Ca
                     12, calculatorMuted())
             }
             items(rows, key = { it.id }) { item ->
-                CalculatorRow(item, item.id in selected, item.id in alternatives,
+                CalculatorRow(item, item.id in selected, item.id in alternatives, item.id in fullRows,
                     toggle = { checked = ArrayList(if (it) selected + item.id else selected - item.id) },
-                    chooseAlternative = { alternate = ArrayList(if (it) alternatives + item.id else alternatives - item.id) })
+                    chooseAlternative = { alternate = ArrayList(if (it) alternatives + item.id else alternatives - item.id) },
+                    chooseFull = { full = ArrayList(if (it) fullRows + item.id else fullRows - item.id) })
             }
         }
         item {
@@ -622,12 +746,14 @@ private fun CalculatorRow(
     item: CalculatorItem,
     selected: Boolean,
     useAlternative: Boolean,
+    useFull: Boolean,
     toggle: (Boolean) -> Unit,
     chooseAlternative: (Boolean) -> Unit,
+    chooseFull: (Boolean) -> Unit,
 ) {
     val p = LocalPalette.current
     val dark = p.isDark
-    val amount = item.amount(useAlternative)
+    val amount = item.amount(useAlternative, useFull)
     Column(Modifier.fillMaxWidth().calculatorPanel(14, p.panel, p.divider)) {
         val state = localized(if (selected) "ON" else "OFF")
         Row(
@@ -656,12 +782,12 @@ private fun CalculatorRow(
             CalculatorText("${item.currency.name} ${amount.minor.calculatorNumber()}", 13, p.ink,
                 Modifier.widthIn(max = 126.dp), FontWeight.SemiBold, TextAlign.End)
         }
-        item.alternative?.let { alternative ->
+        if (item.alternative != null) {
             Row(
                 Modifier.fillMaxWidth().selectableGroup().padding(start = 10.dp, end = 10.dp, bottom = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                listOf(item.primary, alternative).forEachIndexed { index, option ->
+                listOf(item.amount(false, useFull), item.amount(true, useFull)).forEachIndexed { index, option ->
                     val active = (index == 1) == useAlternative
                     val fill = if (item.group == CalculatorGroup.DEBTS) p.insetButtonFill
                         else if (!active) p.base
@@ -681,6 +807,26 @@ private fun CalculatorRow(
                         CalculatorText("${item.currency.name} ${option.minor.calculatorNumber()}", 11, calculatorMuted())
                     }
                 }
+            }
+        }
+        if (item.shared) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).heightIn(min = 44.dp)
+                    .calculatorPanel(10, p.insetButtonFill, p.calculatorCardButtonOutline())
+                    .toggleable(value = useFull, role = Role.Checkbox, onValueChange = chooseFull)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier.size(21.dp).calculatorPanel(5, if (useFull) p.accent else p.panel,
+                        if (useFull) p.accent else p.calculatorCardButtonOutline()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (useFull) CalculatorCheck(p.onAccent)
+                }
+                CalculatorText(localized("Calcular el 100 %"), 12, p.ink, Modifier.weight(1f), FontWeight.SemiBold)
+                CalculatorText(localized(if (useFull) "Importe total" else "Mi aporte"), 11, calculatorMuted())
             }
         }
     }

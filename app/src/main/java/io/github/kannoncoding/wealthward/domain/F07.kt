@@ -34,6 +34,7 @@ data class Debt(
     val estimateTermFromBalance: Boolean = false,
     val estimatedOpeningPrincipal: Boolean = false,
     val installmentChargesMinor: Long? = null,
+    val ownShareBasisPoints: Int? = null,
 )
 
 data class DebtPayment(
@@ -68,6 +69,7 @@ data class DebtStatus(
     val projectedPayoffDate: String? = null,
     val hasHistory: Boolean = false,
     val hasScheduledPayments: Boolean = false,
+    val calculatorShareBasisPoints: Int? = debt.ownShareBasisPoints,
 )
 data class SavingGoal(
     val id: String,
@@ -122,6 +124,7 @@ sealed interface F07Command {
         val reason: String,
     ) : F07Command
     data class EditLoan(override val requestId: String, val debt: Debt) : F07Command
+    data class SetDebtCalculatorShare(override val requestId: String, val debtId: String, val basisPoints: Int?) : F07Command
     data class UpdateDebtMaturity(override val requestId: String, val debtId: String, val maturityDate: String) : F07Command
     data class PayDebt(override val requestId: String, val payment: DebtPayment) : F07Command
     data class VoidDebtPayment(override val requestId: String, val paymentId: String, val reason: String) : F07Command

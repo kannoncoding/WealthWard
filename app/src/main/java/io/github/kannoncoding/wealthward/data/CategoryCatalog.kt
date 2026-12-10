@@ -6,6 +6,8 @@ import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.categoryId
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.Collator
+import java.util.Locale
 
 private fun JSONObject.categoryRows(key: String): List<JSONObject> =
  optJSONArray(key)?.let { list -> List(list.length()) { list.getJSONObject(it) } }.orEmpty()
@@ -43,6 +45,27 @@ internal fun JSONObject.saveCategoryCatalog() {
  put("categories", JSONArray(categories.map { JSONObject().put("id", it.id).put("name", it.name) }))
 }
 
+internal fun JSONObject.savedCategoryOrder(): List<String> =
+ optJSONArray("categoryOrder")?.let { ids -> List(ids.length()) { ids.getString(it) } }.orEmpty()
+
+internal fun JSONObject.orderedCategories(): List<LedgerCategory> {
+ val catalog = categoryCatalog()
+ if (!optBoolean("customCategoryOrder")) {
+  val collator = Collator.getInstance(Locale.forLanguageTag("es")).apply { strength = Collator.SECONDARY }
+  return catalog.sortedWith { first, second -> collator.compare(first.name, second.name) }
+ }
+ val order = savedCategoryOrder().withIndex().associate { it.value to it.index }
+ return catalog.sortedBy { order[it.id] ?: Int.MAX_VALUE }
+}
+
+internal fun JSONObject.reorderCategories(ids: List<String>) {
+ val current = categoryCatalog().map { it.id }
+ if (ids.isEmpty() || ids.distinct().size != ids.size || !current.containsAll(ids))
+  throw DomainFailure.Invalid("Las categorías cambiaron. Volvé a abrir el orden.")
+ put("categoryOrder", JSONArray(ids + current.filterNot { it in ids }))
+ put("customCategoryOrder", true)
+}
+
 private fun JSONObject.deletedCategoryIds(): Set<String> {
  if (!has("deletedCategories")) return emptySet()
  val rows = getJSONArray("deletedCategories")
@@ -52,10 +75,19 @@ private fun JSONObject.deletedCategoryIds(): Set<String> {
 internal fun JSONObject.deleteCategory(id: String) {
  if (categoryCatalog().none { it.id == id }) throw DomainFailure.Invalid("Categoría no encontrada.")
  put("deletedCategories", JSONArray((deletedCategoryIds() + id).sorted()))
+ if (has("categoryOrder")) put("categoryOrder", JSONArray(savedCategoryOrder().filterNot { it == id }))
 }
 
 internal fun JSONObject.validateCategoryCatalog() {
  deletedCategoryIds()
+ if (has("customCategoryOrder") && get("customCategoryOrder") !is Boolean)
+  throw DomainFailure.Invalid("Invalid category order")
+ if (has("categoryOrder")) {
+  getJSONArray("categoryOrder")
+  val order = savedCategoryOrder()
+  if (order.any { it.isBlank() } || order.distinct().size != order.size)
+   throw DomainFailure.Invalid("Invalid category order")
+ }
  if (!has("categories")) return
  val rows = getJSONArray("categories")
  val ids = mutableSetOf<String>()
@@ -84,6 +116,7 @@ internal fun JSONObject.renameCategory(id: String, requestedName: String) {
  }
 
  categoryRows("categories").find { it.getString("id") == id }?.put("id", target)?.put("name", name)
+ if (has("categoryOrder")) put("categoryOrder", JSONArray(savedCategoryOrder().map { if (it == id) target else it }.distinct()))
  categoryRows("operations").filter { it.getString("type") in setOf("EXPENSE", "INCOME", "CREDIT_PURCHASE") }
   .forEach { operation ->
    operation.renameField("category")

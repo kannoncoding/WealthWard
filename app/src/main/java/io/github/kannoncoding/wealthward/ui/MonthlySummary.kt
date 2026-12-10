@@ -276,7 +276,7 @@ private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, d
             if (state != null) {
                 val color = when {
                     dueToday -> palette.orange.text
-                    state -> palette.balanceColor(1)
+                    state -> if (palette.isDark) positiveDark else positiveLight
                     else -> palette.balanceColor(-1)
                 }
                 val glyph = when {

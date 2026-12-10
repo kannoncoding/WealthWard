@@ -91,21 +91,23 @@ internal data class WealthPalette(
 private val cream = Color(0xFFEEE3CC)
 private val charcoal = Color(0xFF151515)
 internal val Turquoise = Color(0xFF00C2B5)
+private val classicLightBalanceAccent = Color(0xFF006A68)
 private val light = WealthPalette(
     cream, Color(0xFFE8DBC4), charcoal, Color(0xFFF4EAD8),
-    Color(0xFFC6BAA6), Color(0xFF007E7D), charcoal, cream, positiveDark, negativeDark,
+    Color(0xFFC6BAA6), Color(0xFF007E7D), charcoal, cream, Turquoise, negativeDark,
     StatusColors(charcoal, cream), StatusColors(Color(0xFFD4E5DD), Color(0xFF006A68)),
     StatusColors(Color(0xFFF4D6A9), Color(0xFF704517)), StatusColors(Color(0xFFF1C8C5), Color(0xFFB62E32)),
     isDark = false,
 )
 private val dark = WealthPalette(
     charcoal, Color(0xFF101010), cream, Color(0xFF202020),
-    Color(0xFF484542), Turquoise, cream, charcoal, positiveLight, negativeLight,
+    Color(0xFF484542), Turquoise, cream, charcoal, classicLightBalanceAccent, negativeLight,
     StatusColors(Turquoise, charcoal), StatusColors(Color(0xFF183B36), Color(0xFF75D8CA)),
     StatusColors(Color(0xFF493929), Color(0xFFF5D8AD)), StatusColors(Color(0xFF492828), Color(0xFFF08080)),
     isDark = true,
 )
 internal fun WealthPalette.balanceColor(sign: Int) = when {
+    sign > 0 && isClassic -> if (isDark) Turquoise else classicLightBalanceAccent
     sign > 0 -> if (isDark) positiveDark else positiveLight
     sign < 0 -> if (isDark) negativeDark else negativeLight
     else -> ink
@@ -140,8 +142,22 @@ private val wealthTypography = Typography(
     labelMedium = interStyle(12, FontWeight.SemiBold), labelSmall = interStyle(10, FontWeight.SemiBold),
 )
 
-internal fun wealthPalette(isDark: Boolean, theme: ColorTheme): WealthPalette =
-    if (theme != ColorTheme.WEALTHWARD) themedPalette(theme, isDark) else if (isDark) dark else light
+internal fun wealthPalette(isDark: Boolean, theme: ColorTheme): WealthPalette {
+    val classic = if (isDark) dark else light
+    return when (theme) {
+        ColorTheme.WEALTHWARD -> classic
+        ColorTheme.WEALTHWARD_GOLD -> {
+            val accent = theme.swatches[if (isDark) 3 else 2]
+            classic.copy(
+                accent = accent,
+                cardPositive = if (isDark) positiveLight else positiveDark,
+                selection = StatusColors(accent, classic.onAccent),
+                colorTheme = theme,
+            )
+        }
+        else -> themedPalette(theme, isDark)
+    }
+}
 
 @Composable
 internal fun WealthTheme(

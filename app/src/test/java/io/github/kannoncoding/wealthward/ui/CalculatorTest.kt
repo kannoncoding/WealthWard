@@ -90,6 +90,27 @@ class CalculatorTest {
 
         assertEquals(mapOf(Currency.CRC to BigInteger.valueOf(8500)),
             calculatorTotal(items, items.map { it.id }.toSet(), emptySet()))
+        val selected = items.map { it.id }.toSet()
+        val expense = items.first { it.group == CalculatorGroup.EXPENSES }
+        assertEquals(mapOf(Currency.CRC to BigInteger.valueOf(10000)),
+            calculatorTotal(items, selected, emptySet(), setOf(expense.id)))
+    }
+
+    @Test fun sharedDebtScopeIsIndependentOfSelectionAndAmountVariant() {
+        val debt = CalculatorItem(
+            "debt", CalculatorGroup.DEBTS, "Loan", "Debt", Currency.USD,
+            CalculatorAmount("Cuota del mes", 2500), CalculatorAmount("Saldo pendiente", 5000),
+            CalculatorAmount("Cuota del mes", 5000), CalculatorAmount("Saldo pendiente", 10000),
+        )
+        val ids = setOf(debt.id)
+        fun total(selected: Set<String>, alternative: Set<String>, full: Set<String>) =
+            calculatorTotal(listOf(debt), selected, alternative, full)[Currency.USD]
+
+        assertNull(total(emptySet(), ids, ids))
+        assertEquals(BigInteger.valueOf(2500), total(ids, emptySet(), emptySet()))
+        assertEquals(BigInteger.valueOf(5000), total(ids, emptySet(), ids))
+        assertEquals(BigInteger.valueOf(5000), total(ids, ids, emptySet()))
+        assertEquals(BigInteger.valueOf(10000), total(ids, ids, ids))
     }
 
     private fun card(id: String, currency: Currency, balance: Long) = AccountDetail(

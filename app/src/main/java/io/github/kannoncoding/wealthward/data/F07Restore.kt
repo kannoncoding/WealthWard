@@ -63,6 +63,21 @@ internal fun validateCommitmentRestore(
     val debtAccounts = debts.map { debtAccount(it.id) }.toSet()
     if (accounts.filter { it.kind == "TERM_DEBT" }.map { it.id }.toSet() != debtAccounts) invalid()
     val debtIds = debts.map { it.id }.toSet()
+    val shares = data.debtCalculatorShares()
+    val shareAuditIds = state.f07Rows("audit")
+        .filter { it.getString("action") == F07Command.SetDebtCalculatorShare::class.java.simpleName }
+        .map { it.getString("requestId") }
+    if (shares.map { it.getString("requestId") } != shareAuditIds) invalid()
+    val openingById = openings.associateBy { it.getString("id") }
+    shares.forEach { row ->
+        val command = row.debtCalculatorShare()
+        checkRequest(command)
+        validateDebtCalculatorShare(command.basisPoints)
+        val opening = openingById[command.debtId] ?: invalid()
+        val archive = opening.optJSONObject("archive")
+        if (order(row) <= order(opening) || (archive != null && order(row) >= order(archive)) ||
+            audits[command.requestId]?.singleOrNull()?.getString("subjectId") != command.debtId) invalid()
+    }
     val maturityEdits = data.debtMaturityEdits()
     val maturityAuditIds = state.f07Rows("audit")
         .filter { it.getString("action") == F07Command.UpdateDebtMaturity::class.java.simpleName }

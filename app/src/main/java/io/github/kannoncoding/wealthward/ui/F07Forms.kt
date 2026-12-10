@@ -24,6 +24,7 @@ internal fun f07Title(action: String) = when (action) {
  "f07debt" -> localized("Crear deuda")
  "f07maturity" -> localized("Editar vencimiento")
  "f07editLoan" -> localized("Editar préstamo")
+ "f07debtShare" -> localized("Editar aporte en calculadora")
  "f07verify" -> localized("Verificar saldo del acreedor")
  "f07installment" -> localized("Pagar cuota")
  "f07extra" -> localized("Registrar abono extraordinario")
@@ -84,6 +85,7 @@ internal fun f07Title(action: String) = when (action) {
   "f07debt", "f07maturity", "f07verify", "f07installment", "f07extra" -> DebtFields(action, subject, plan, cash, f)
   "f07editLoan" -> plan.debts.find { it.debt.id == subject && it.debt.kind == DebtKind.PERSONAL_LOAN }
    ?.let { EditLoanFields(it, ledger.accounts.filter { account -> account.kind == "CASH" }, f) }
+  "f07debtShare" -> plan.debts.find { it.debt.id == subject }?.let { DebtCalculatorShareFields(it, f) }
   "f07contribute", "f07withdraw", "f07reallocate", "f07transfer", "f07external" -> SavingFields(action, subject, month, plan, cash, ledger.funds, f, createSavingsAccount)
   "f07project", "f07item", "f07projectlink", "f07projectpay" -> ProjectFields(action, subject, plan, ledger, cash, f)
   "f07statement", "f07statementpay", "f07evidence" -> CreditFields(action, subject, plan, ledger, f)
@@ -135,6 +137,29 @@ private fun MissingDebtAccount(
  }
  Action(localized("Crear cuenta en {0}", currency), enabled = !busy, accent = true, onClick = create)
  Action(localized("Cancelar"), enabled = !busy, onClick = cancel)
+}
+
+private const val debtShareField = "ownSharePercent"
+
+@Composable private fun DebtShareField(f: Fields, basisPoints: Int? = null) {
+ f.text(debtShareField, localized("Mi aporte para la calculadora en % (opcional)"),
+  basisPoints?.let { BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString() }.orEmpty(), numeric = true)
+}
+
+private fun Fields.debtShare(basisPoints: Int? = null): Int? {
+ val default = basisPoints?.let { BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString() }.orEmpty()
+ val entered = value(debtShareField, default).trim()
+ if (entered.isEmpty()) return null
+ return runCatching { BigDecimal(entered.replace(',', '.')).movePointRight(2).intValueExact() }
+  .getOrNull()?.takeIf { it in 0..10000 }
+  ?: throw IllegalArgumentException(localized("Ingresá un aporte entre 0 y 100 %, con hasta dos decimales."))
+}
+
+@Composable private fun DebtCalculatorShareFields(status: DebtStatus, f: Fields): () -> F07Command {
+ val share = status.calculatorShareBasisPoints
+ Text(status.debt.name)
+ DebtShareField(f, share)
+ return { F07Command.SetDebtCalculatorShare(f.draft.request(), status.debt.id, f.debtShare(share)) }
 }
 
 @Composable private fun EditLoanFields(status: DebtStatus, accounts: List<AccountDetail>, f: Fields): () -> F07Command {
@@ -309,6 +334,7 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
   if (advanced) {
    f.choice("kind", localized("Tipo financiero"), kinds)
    f.text("group", localized("Grupo visual"), "Deudas")
+   DebtShareField(f)
    f.calendar("openingDate", localized("Fecha de apertura"), today())
    if (mortgage) f.text("installmentCharges", localized("Cargos incluidos en cada cuota (opcional)"), numeric = true)
   }
@@ -374,7 +400,7 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
     opening, f.date("openingDate"), due.toString(), payment,
     count, rate?.toPlainString(),
     finalPayment, ExtraPaymentPolicy.valueOf(policy), account.ifBlank { null },
-    amortization, interval, maturity, endMode == "BALANCE", enteredOpening == null, charges))
+    amortization, interval, maturity, endMode == "BALANCE", enteredOpening == null, charges, f.debtShare()))
   }
  }
  val installmentMonth = subject.substringBefore("/").takeIf { action == "f07installment" }
