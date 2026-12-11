@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.kannoncoding.wealthward.data.savingPurpose
@@ -34,7 +35,11 @@ internal fun summaryDetailTitle(route: String): String = when (route) {
 internal data class SummaryBalance(
     val accounts: BigDecimal, val protected: BigDecimal, val obligations: BigDecimal,
     val savings: BigDecimal, val variable: BigDecimal, val remaining: BigDecimal?,
+    val protectedItems: List<SummaryBreakdownItem>, val obligationItems: List<SummaryBreakdownItem>,
+    val savingsItems: List<SummaryBreakdownItem>,
 )
+
+internal data class SummaryBreakdownItem(val name: String, val amount: Money)
 
 @Composable
 internal fun SummaryDetails(
@@ -56,8 +61,13 @@ internal fun SummaryDetails(
                 Text(summaryCurrencyLabel(currency), style = MaterialTheme.typography.titleLarge)
                 SummaryAmountRow(localized("Saldo en cuentas"), balance.accounts, currency)
                 SummaryAmountRow(localized("Ahorros apartados"), -balance.protected, currency)
+                SummaryBreakdownItems(balance.protectedItems)
                 SummaryAmountRow(localized("Obligaciones pendientes"), -balance.obligations, currency)
-                if (balance.savings.signum() != 0) SummaryAmountRow(localized("Aportes previstos"), -balance.savings, currency)
+                SummaryBreakdownItems(balance.obligationItems)
+                if (balance.savings.signum() != 0) {
+                    SummaryAmountRow(localized("Aportes previstos"), -balance.savings, currency)
+                    SummaryBreakdownItems(balance.savingsItems)
+                }
                 if (balance.variable.signum() != 0) SummaryAmountRow(localized("Gastos variables previstos"), -balance.variable, currency)
                 HorizontalDivider(color = palette.divider)
                 SummaryAmountRow(localized("Sobrante"), balance.remaining, currency)
@@ -171,6 +181,25 @@ internal fun SummaryDetails(
             SummaryRow(localized("Meta Sobrante"), target?.let { ledgerAmount(BigDecimal.valueOf(it.targetMinor, 2), it.targetCurrency) }
                 ?: localized("Sin definir"), onClick = { open("summaryTarget", "") })
             SummaryDetailAction(localized("Nueva meta"), filled = true) { open("f07goal", "") }
+        }
+    }
+}
+
+@Composable
+private fun SummaryBreakdownItems(items: List<SummaryBreakdownItem>) {
+    val color = LocalPalette.current.muted
+    val style = MaterialTheme.typography.bodyMedium
+    items.forEach { (name, money) ->
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(name, Modifier.weight(1f), color = color, style = style, fontStyle = FontStyle.Italic)
+            Text(
+                ledgerAmount(-BigDecimal.valueOf(money.minor, 2), money.currency, accountBalance = true),
+                Modifier.weight(1f), color = color, style = style, fontStyle = FontStyle.Italic,
+                textAlign = TextAlign.End,
+            )
         }
     }
 }

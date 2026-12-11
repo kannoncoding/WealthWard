@@ -124,15 +124,38 @@ internal fun MonthlySummary(
     fun lineSum(component: ProjectionComponent, currency: Currency) =
         lines.filter { it.component == component }.mapNotNull { it.amount }.filter { it.currency == currency }.sumOf { it.value() }
 
-    val remainingToPay = currencies.associateWith { thisMonth.amount(it) }
+    val protectedItems = if (projection == null) {
+        cash.flatMap { account ->
+            account.reserves.filter { it.minor != 0L }.map { reserve ->
+                SummaryBreakdownItem(reserve.name, Money(reserve.minor, account.currency))
+            }
+        }
+    } else {
+        lines.mapNotNull { line ->
+            val amount = line.amount ?: return@mapNotNull null
+            if (line.component != ProjectionComponent.PROTECTED) return@mapNotNull null
+            val reserve = accounts[line.accountId]?.reserves?.find { line.id == "reserve:${it.accountId}:${it.purposeId}" }
+            SummaryBreakdownItem(reserve?.name ?: line.title, amount)
+        }
+    }
+    val obligationItems = thisMonth.map { SummaryBreakdownItem(it.name, it.amount) }
+    val savingsItems = lines.mapNotNull { line ->
+        if (line.component != ProjectionComponent.SAVING) return@mapNotNull null
+        line.amount?.takeIf { it.minor != 0L }?.let { SummaryBreakdownItem(line.title, it) }
+    }
+    val protectedByCurrency = protectedItems.groupBy { it.amount.currency }
+    val obligationsByCurrency = obligationItems.groupBy { it.amount.currency }
+    val savingsByCurrency = savingsItems.groupBy { it.amount.currency }
+    fun Map<Currency, List<SummaryBreakdownItem>>.totals() = currencies.associateWith { currency ->
+        get(currency).orEmpty().sumOf { it.amount.value() }
+    }
+
+    val remainingToPay = obligationsByCurrency.totals()
     val accountBalances = currencies.associateWith { currency ->
         cash.filter { it.currency == currency }.sumOf { BigDecimal.valueOf(it.balanceMinor, 2) }
     }
-    val reserved = currencies.associateWith { currency ->
-        if (projection != null) lineSum(ProjectionComponent.PROTECTED, currency)
-        else cash.filter { it.currency == currency }.sumOf { BigDecimal.valueOf(it.reservedMinor, 2) }
-    }
-    val projectedSavings = currencies.associateWith { lineSum(ProjectionComponent.SAVING, it) }
+    val reserved = protectedByCurrency.totals()
+    val projectedSavings = savingsByCurrency.totals()
     val variable = currencies.associateWith { lineSum(ProjectionComponent.VARIABLE, it) }
     val currentRemaining = currencies.associateWith { currency ->
         accountBalances.getValue(currency) - reserved.getValue(currency) -
@@ -153,9 +176,15 @@ internal fun MonthlySummary(
     if (detail in summaryDetailScreens) {
         if (!ready) return
         SummaryDetails(detail, month, today, ledger, thisMonth, overdue, dueToday, activeSavings,
-            currencies.associateWith { currency -> SummaryBalance(accountBalances.getValue(currency), reserved.getValue(currency),
-                remainingToPay.getValue(currency), projectedSavings.getValue(currency), variable.getValue(currency),
-                currentRemaining.getValue(currency).takeIf { projection != null }) },
+            currencies.associateWith { currency ->
+                SummaryBalance(
+                    accountBalances.getValue(currency), reserved.getValue(currency), remainingToPay.getValue(currency),
+                    projectedSavings.getValue(currency), variable.getValue(currency),
+                    currentRemaining.getValue(currency).takeIf { projection != null },
+                    protectedByCurrency[currency].orEmpty(), obligationsByCurrency[currency].orEmpty(),
+                    savingsByCurrency[currency].orEmpty(),
+                )
+            },
             period, target, drafts, busy, submitPlan, onError, back, open)
         return
     }

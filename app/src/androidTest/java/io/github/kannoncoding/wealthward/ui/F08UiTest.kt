@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -149,6 +150,49 @@ class F08UiTest {
   }
   ui.onNodeWithText("Al día").performScrollTo().assertIsDisplayed()
   ui.onNodeWithContentDescription("Objetivo cumplido", useUnmergedTree = true).assertIsDisplayed()
+ }
+
+ @Test fun summaryBreakdownShowsTheItemsUsedByEachCurrencySubtotal() {
+  val reserve = ReserveBalance("other", "emergency", "Fondo de emergencia", 7_000)
+  val ledger = F05Snapshot(accounts = listOf(
+   AccountDetail("other", "other", "Cuenta de apoyo", crc, "CASH", null, false,
+    70_000, reserve.minor, 63_000, 0, listOf(reserve), null),
+   AccountDetail("dollars", "dollars", "Cuenta en dólares", Currency.USD, "CASH", null, false,
+    10_000, 0, 10_000, 0, emptyList(), null),
+  ))
+  val partialBill = occurrence.copy(paymentPendingMinor = 12_000)
+  val usdBill = occurrence.copy(id = "usd", name = "Factura en dólares", currency = Currency.USD,
+   paymentPendingMinor = 2_500)
+  val projection = mutableStateOf<ProjectionResult?>(project(input.copy(lines = input.lines + listOf(
+   ProjectionLine("reserve:other:emergency", "Nombre anterior", ProjectionComponent.PROTECTED, Money(3_000, crc), "other"),
+   ProjectionLine("reserve:other:tax", "Fondo de impuestos", ProjectionComponent.PROTECTED, Money(2_000, crc), "other"),
+   ProjectionLine("saving:trip", "Viaje", ProjectionComponent.SAVING, Money(1_500, crc)),
+   ProjectionLine("saving:done", "Aporte completo", ProjectionComponent.SAVING, Money(0, crc)),
+  ))))
+  ui.setContent {
+   WealthTheme(false) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+     MonthlySummary("2026-10", due, ledger, F06Snapshot(occurrences = listOf(partialBill, usdBill)),
+      F07Snapshot(), projection.value, detail = "summaryBreakdown") { _, _ -> }
+    }
+   }
+  }
+  val reservesLabel = ui.onAllNodesWithText("Ahorros apartados")[0]
+  val reserveName = ui.onNodeWithText(reserve.name)
+  reserveName.performScrollTo().assertIsDisplayed()
+  assertTrue(reserveName.getUnclippedBoundsInRoot().left > reservesLabel.getUnclippedBoundsInRoot().left)
+  assertTrue(reserveName.getUnclippedBoundsInRoot().top > reservesLabel.getUnclippedBoundsInRoot().top)
+  listOf("−₡\u00a050", "−₡\u00a030", "−₡\u00a020", "Viaje", "Factura de prueba", "Factura en dólares")
+   .forEach { ui.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+  ui.onAllNodesWithText("−₡\u00a0120").assertCountEquals(2)
+  ui.onAllNodesWithText("−₡\u00a015").assertCountEquals(2)
+  ui.onAllNodesWithText("−US\$\u00a025,00").assertCountEquals(2)
+  ui.onNodeWithText("Nombre anterior").assertDoesNotExist()
+  ui.onNodeWithText("Aporte completo").assertDoesNotExist()
+  ui.runOnIdle { projection.value = null }
+  reserveName.performScrollTo().assertIsDisplayed()
+  ui.onAllNodesWithText("−₡\u00a070").assertCountEquals(2)
+  ui.onNodeWithText("Fondo de impuestos").assertDoesNotExist()
  }
 
  private fun show(updateSettings: (ProjectionSettings) -> Unit = {}) {
