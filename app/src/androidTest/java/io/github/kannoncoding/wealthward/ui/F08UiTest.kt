@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -179,9 +180,22 @@ class F08UiTest {
   }
   val reservesLabel = ui.onAllNodesWithText("Ahorros apartados")[0]
   val reserveName = ui.onNodeWithText(reserve.name)
+  val bills = ui.onAllNodesWithText("Obligaciones pendientes")
+  val contributions = ui.onNodeWithText("Aportes previstos")
+  ui.onAllNodesWithText("Ahorros apartados")[1].assertHasNoClickAction()
+  listOf(reserve.name, "Fondo de impuestos", "Viaje", "Factura de prueba", "Factura en dólares")
+   .forEach { ui.onNodeWithText(it).assertDoesNotExist() }
+  ui.onAllNodesWithText("−₡\u00a0120").assertCountEquals(1)
+  ui.onAllNodesWithText("−₡\u00a015").assertCountEquals(1)
+  reservesLabel.performScrollTo().performClick()
   reserveName.performScrollTo().assertIsDisplayed()
   assertTrue(reserveName.getUnclippedBoundsInRoot().left > reservesLabel.getUnclippedBoundsInRoot().left)
   assertTrue(reserveName.getUnclippedBoundsInRoot().top > reservesLabel.getUnclippedBoundsInRoot().top)
+  bills[0].performScrollTo().performClick()
+  ui.onNodeWithText("Factura de prueba").assertExists()
+  ui.onNodeWithText("Factura en dólares").assertDoesNotExist()
+  bills[1].performScrollTo().performClick()
+  contributions.performScrollTo().performClick()
   listOf("−₡\u00a050", "−₡\u00a030", "−₡\u00a020", "Viaje", "Factura de prueba", "Factura en dólares")
    .forEach { ui.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
   ui.onAllNodesWithText("−₡\u00a0120").assertCountEquals(2)
@@ -189,6 +203,11 @@ class F08UiTest {
   ui.onAllNodesWithText("−US\$\u00a025,00").assertCountEquals(2)
   ui.onNodeWithText("Nombre anterior").assertDoesNotExist()
   ui.onNodeWithText("Aporte completo").assertDoesNotExist()
+  bills[0].performScrollTo().performClick()
+  ui.onNodeWithText("Factura de prueba").assertDoesNotExist()
+  ui.onNodeWithText("Factura en dólares").assertExists()
+  contributions.performScrollTo().performClick()
+  ui.onNodeWithText("Viaje").assertDoesNotExist()
   ui.runOnIdle { projection.value = null }
   reserveName.performScrollTo().assertIsDisplayed()
   ui.onAllNodesWithText("−₡\u00a070").assertCountEquals(2)

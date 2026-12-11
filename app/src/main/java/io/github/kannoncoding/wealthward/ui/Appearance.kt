@@ -77,6 +77,7 @@ internal data class WealthPalette(
     val selection: StatusColors, val green: StatusColors, val orange: StatusColors, val red: StatusColors,
     val isDark: Boolean,
     val colorTheme: ColorTheme = ColorTheme.WEALTHWARD,
+    val backgroundStops: List<Color> = listOf(base, gradientEnd),
 ) {
     val isClassic get() = colorTheme == ColorTheme.WEALTHWARD
     val muted get() = if (isClassic) {

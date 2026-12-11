@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -289,7 +291,14 @@ internal data class CalculatorImage(
             val canvas = Canvas(bitmap).apply { scale(scale.toFloat(), scale.toFloat()) }
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             paint.color = palette?.panel?.toArgb() ?: if (dark) 0xFF202020.toInt() else 0xFFFFF5DF.toInt()
+            if (palette != null && theme.style == ThemeStyle.GRADIENT) {
+                paint.shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    palette.backgroundStops.map { it.toArgb() }.toIntArray(), null, Shader.TileMode.CLAMP,
+                )
+            }
             canvas.drawRoundRect(0f, 0f, 358f, height.toFloat(), 16f, 16f, paint)
+            paint.shader = null
             paint.color = palette?.actionOutline?.toArgb() ?: if (dark) 0xFF494540.toInt() else 0xFFC6BAA6.toInt()
             paint.style = Paint.Style.STROKE
             canvas.drawRoundRect(.5f, .5f, 357.5f, height.toFloat() - .5f, 16f, 16f, paint)

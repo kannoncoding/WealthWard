@@ -6,10 +6,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,13 +63,10 @@ internal fun SummaryDetails(
                 if (index > 0) HorizontalDivider(color = palette.divider)
                 Text(summaryCurrencyLabel(currency), style = MaterialTheme.typography.titleLarge)
                 SummaryAmountRow(localized("Saldo en cuentas"), balance.accounts, currency)
-                SummaryAmountRow(localized("Ahorros apartados"), -balance.protected, currency)
-                SummaryBreakdownItems(balance.protectedItems)
-                SummaryAmountRow(localized("Obligaciones pendientes"), -balance.obligations, currency)
-                SummaryBreakdownItems(balance.obligationItems)
+                BreakdownSubtotal(month, localized("Ahorros apartados"), -balance.protected, currency, balance.protectedItems)
+                BreakdownSubtotal(month, localized("Obligaciones pendientes"), -balance.obligations, currency, balance.obligationItems)
                 if (balance.savings.signum() != 0) {
-                    SummaryAmountRow(localized("Aportes previstos"), -balance.savings, currency)
-                    SummaryBreakdownItems(balance.savingsItems)
+                    BreakdownSubtotal(month, localized("Aportes previstos"), -balance.savings, currency, balance.savingsItems)
                 }
                 if (balance.variable.signum() != 0) SummaryAmountRow(localized("Gastos variables previstos"), -balance.variable, currency)
                 HorizontalDivider(color = palette.divider)
@@ -186,12 +186,34 @@ internal fun SummaryDetails(
 }
 
 @Composable
+private fun BreakdownSubtotal(
+    month: String, label: String, amount: BigDecimal, currency: Currency, items: List<SummaryBreakdownItem>,
+) {
+    if (items.isEmpty()) {
+        SummaryAmountRow(label, amount, currency)
+        return
+    }
+    val expanded = remember(month, currency) { mutableStateOf(false) }
+    val action = localized(if (expanded.value) "Ocultar detalles" else "Ver detalles")
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = action) { expanded.value = !expanded.value },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (expanded.value) "▾" else "▸", Modifier.width(16.dp).clearAndSetSemantics {},
+            color = LocalPalette.current.insetAccent)
+        SummaryAmountRow(label, amount, currency)
+    }
+    if (expanded.value) SummaryBreakdownItems(items)
+}
+
+@Composable
 private fun SummaryBreakdownItems(items: List<SummaryBreakdownItem>) {
     val color = LocalPalette.current.muted
     val style = MaterialTheme.typography.bodyMedium
     items.forEach { (name, money) ->
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
+            Modifier.fillMaxWidth().padding(start = 32.dp, top = 2.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(name, Modifier.weight(1f), color = color, style = style, fontStyle = FontStyle.Italic)

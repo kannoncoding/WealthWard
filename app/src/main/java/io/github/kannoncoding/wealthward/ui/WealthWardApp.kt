@@ -580,10 +580,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val background = when {
    classicSpecialScreen && cardPaymentActive -> SolidColor(CardPaymentBackground)
    classicSpecialScreen -> SolidColor(DebtReviewBackground)
+   calculatorActive && screenPalette.colorTheme.style == ThemeStyle.GRADIENT ->
+    Brush.verticalGradient(screenPalette.backgroundStops)
    calculatorActive -> SolidColor(screenPalette.base)
    palette.isClassic && (revisedMenuLayout || compactWorkspace) ->
     SolidColor(if (screenDark) Color(0xFF161616) else Color(0xFFF1E4D1))
-   else -> Brush.verticalGradient(listOf(palette.base, palette.gradientEnd))
+   else -> Brush.verticalGradient(palette.backgroundStops)
   }
   Scaffold(containerColor = palette.gradientEnd, contentColor = palette.ink, snackbarHost = { SnackbarHost(exportMessages) }, bottomBar = {
    if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)

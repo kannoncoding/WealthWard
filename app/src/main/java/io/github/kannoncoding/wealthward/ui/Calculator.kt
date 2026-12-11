@@ -150,7 +150,7 @@ internal fun CalculatorScreen(
         return
     }
     val p = LocalPalette.current
-    Column(Modifier.fillMaxSize().background(p.base)) {
+    Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 4.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +313,7 @@ private fun OtherCalculatorScreen(dark: Boolean, onBack: () -> Unit, toggleAppea
         )
     }
 
-    Column(Modifier.fillMaxSize().background(p.base).imePadding()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 4.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

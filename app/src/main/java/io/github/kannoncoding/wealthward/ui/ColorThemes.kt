@@ -1,9 +1,17 @@
 package io.github.kannoncoding.wealthward.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 
-internal enum class ColorTheme(val title: String, val swatches: List<Color>) {
+internal enum class ThemeStyle { ORIGINAL, SOLID, GRADIENT }
+
+internal enum class ColorTheme(
+    val title: String,
+    val swatches: List<Color>,
+    val style: ThemeStyle = ThemeStyle.ORIGINAL,
+) {
     WEALTHWARD("WealthWard Clásico", listOf(
         Color(0xFF151515), Color(0xFFEEE3CC), Color(0xFF00C2B5), Color(0xFFF1E4D1), Color(0xFFF4EAD8),
     )),
@@ -25,6 +33,33 @@ internal enum class ColorTheme(val title: String, val swatches: List<Color>) {
     SUGARPLUM_FAIRY("Sugarplum Fairy", listOf(
         Color(0xFF1A0624), Color(0xFF5A1A7A), Color(0xFFB84DFF), Color(0xFFFF5FB2), Color(0xFFFFB3E1),
     )),
+    VELVET_BORDEAUX("Velvet Bordeaux", listOf(
+        Color(0xFFF6ECEE), Color(0xFFD5A7B1), Color(0xFF7E3546), Color(0xFF2A0E16),
+    ), ThemeStyle.SOLID),
+    VENETIAN_CLAY("Venetian Clay", listOf(
+        Color(0xFFF8ECE4), Color(0xFFDFB39E), Color(0xFFA85848), Color(0xFF3B1E1B),
+    ), ThemeStyle.SOLID),
+    NORDIC_FJORD("Nordic Fjord", listOf(
+        Color(0xFFEDF3F7), Color(0xFFA3BED0), Color(0xFF3A617E), Color(0xFF0F1F2E),
+    ), ThemeStyle.SOLID),
+    OBSIDIAN_PINE("Obsidian Pine", listOf(
+        Color(0xFFE8EFEA), Color(0xFF8FA89B), Color(0xFF1E4D45), Color(0xFF0B1F1C),
+    ), ThemeStyle.SOLID),
+    MANGO_TANGO("Mango Tango", listOf(
+        Color(0xFFFFF1B8), Color(0xFFFFC24B), Color(0xFFFF8A3D), Color(0xFFF25458), Color(0xFF8E1F4A),
+    ), ThemeStyle.GRADIENT),
+    MIDNIGHT_BLOOM("Midnight Bloom", listOf(
+        Color(0xFF0A0A1F), Color(0xFF2A1650), Color(0xFF7B2CBF), Color(0xFFDE5297), Color(0xFFFFC2E0),
+    ), ThemeStyle.GRADIENT),
+    GHOST("Ghost", listOf(
+        Color(0xFF031522), Color(0xFF005677), Color(0xFF00B8D2), Color(0xFF65E2FA), Color(0xFFB9EAF5),
+    ), ThemeStyle.GRADIENT),
+    WATERMELON("Watermelon", listOf(
+        Color(0xFFFFE3E3), Color(0xFFFF8FA3), Color(0xFFFF4D6D), Color(0xFF6FD08C), Color(0xFF1F7A4C),
+    ), ThemeStyle.GRADIENT),
+    SEA_GLASS("Sea Glass", listOf(
+        Color(0xFFF2FFF9), Color(0xFFC7F2E3), Color(0xFF8FD9C4), Color(0xFF5DA7A0), Color(0xFF2F5D62),
+    ), ThemeStyle.GRADIENT),
 }
 
 internal val positiveLight = Color(0xFF186431)
@@ -41,6 +76,7 @@ private val lightSurfaces = mapOf(
 )
 
 internal fun themedPalette(theme: ColorTheme, isDark: Boolean): WealthPalette {
+    if (theme.style != ThemeStyle.ORIGINAL) return swatchPalette(theme, isDark)
     val (darkBase, darkPanel, color, highlight, darkInk) = theme.swatches
     val (base, panel) = if (isDark) darkBase to darkPanel else lightSurfaces.getValue(theme)
     val ink = if (isDark) darkInk else darkBase
@@ -71,5 +107,38 @@ internal fun themedPalette(theme: ColorTheme, isDark: Boolean): WealthPalette {
         red = status(negative),
         isDark = isDark,
         colorTheme = theme,
+    )
+}
+
+private fun swatchPalette(theme: ColorTheme, isDark: Boolean): WealthPalette {
+    val colors = theme.swatches
+    val darkest = colors.minBy { it.luminance() }
+    val lightest = colors.maxBy { it.luminance() }
+    val darkInk = Color.Black.copy(alpha = .38f).compositeOver(darkest)
+    val ink = if (isDark) lightest else darkInk
+    val panel = if (isDark) Color(0xFF17202A) else Color.White
+    val accent = if (isDark) lerp(colors.sortedByDescending { it.luminance() }[1], lightest, .15f) else ink
+    // Preserve the stop order, even for themes that begin at the dark end.
+    // Text outside cards needs a consistent surface across the entire gradient.
+    val stops = if (theme.style == ThemeStyle.GRADIENT) {
+        val veil = if (isDark) Color.Black.copy(alpha = .83f) else Color.White.copy(alpha = .86f)
+        colors.map { veil.compositeOver(it) }
+    } else {
+        val solid = if (isDark) darkest else lightest
+        listOf(solid, solid)
+    }
+    fun status(text: Color) = StatusColors(lerp(panel, text, .08f), text)
+    return WealthPalette(
+        base = stops.first(), gradientEnd = stops.last(), backgroundStops = stops,
+        ink = ink, panel = panel, divider = lerp(panel, accent, .32f), accent = accent,
+        card = if (isDark) lightest else ink,
+        cardInk = if (isDark) darkInk else lightest,
+        cardPositive = if (isDark) positiveLight else positiveDark,
+        cardNegative = if (isDark) negativeLight else negativeDark,
+        selection = StatusColors(accent, if (isDark) stops.first() else Color.White),
+        green = status(if (isDark) positiveDark else positiveLight),
+        orange = status(if (isDark) Color(0xFFFFDB91) else Color(0xFF754500)),
+        red = status(if (isDark) negativeDark else negativeLight),
+        isDark = isDark, colorTheme = theme,
     )
 }
