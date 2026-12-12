@@ -39,7 +39,11 @@ class F05Repository(private val db: WealthDatabase) {
  }
  private suspend fun snapshot(state: JSONObject, includeTermDebts: Boolean = true): F05Snapshot {
   val operations = state.list("operations").map { operation(it) }
-  val recs = state.list("reconciliations").map { reconciliation(it) }
+  val comparisons = state.list("reconciliations")
+  val recs = comparisons.map { reconciliation(it) }
+  val verified = comparisons.groupBy { it.getString("accountId") }.mapValues { (_, rows) ->
+   rows.mapNotNull { it.longOrNull("verifiedAtMillis") }.maxOrNull()
+  }
   val reserves = state.reserveBalances()
   val holds = state.list("holds").map { HoldDetail(it.getString("id"),it.getString("accountId"),it.getLong("minor"),it.getString("merchant"),it.getString("date"),it.getString("status")) }
   val transactions = dao.transactions().filter { it.confirmed }.map { it.id }.toSet()
@@ -51,7 +55,7 @@ class F05Repository(private val db: WealthDatabase) {
    val reserved = exact(funded.fold(BigInteger.ZERO) { n,r -> n.add(BigInteger.valueOf(r.minor)) })
    val held = exact(holds.filter { it.accountId == a.id && it.status == "PENDING" }.fold(BigInteger.ZERO) { n,h -> n.add(BigInteger.valueOf(h.minor)) })
    AccountDetail(a.id,m.getString("productId"),a.name,Currency.valueOf(a.currency),a.kind,m.text("openingDate"),m.getBoolean("archived"),balance,reserved,sub(balance,reserved),held,funded,recs.asReversed().filter { it.accountId == a.id }.maxByOrNull { it.cutDate },a.creditLimitMinor,a.openingMinor,
-    m.text("cashSubtype")?.let(CashAccountSubtype::valueOf),m.text("customTypeName"),m.optBoolean("hiddenFromSummary"),m.optBoolean("deleted"))
+    m.text("cashSubtype")?.let(CashAccountSubtype::valueOf),m.text("customTypeName"),m.optBoolean("hiddenFromSummary"),m.optBoolean("deleted"),verified[a.id])
   }
   val priority = state.optJSONArray("accountOrder")?.let { ids ->
    (0 until ids.length()).associateBy { ids.getString(it) }
@@ -307,6 +311,7 @@ class F05Repository(private val db: WealthDatabase) {
     h.put("status","CONFIRMED").put("operationId",c.requestId).put("resolvedDate",c.bookedDate ?: c.date)
    }
    is F05Command.Reconcile -> reconcile(c,state,c.requestId)
+   is F05Command.VerifyBalances -> verifyBalances(c,state)
    is F05Command.EditReconciliation -> {
     val previous = removePendingComparison(state, c.reconciliationId)
     if (previous.getString("accountId") != c.values.accountId) invalid("No se puede cambiar la cuenta de esta conciliación.")
@@ -731,7 +736,27 @@ class F05Repository(private val db: WealthDatabase) {
   return obj("id" to c.requestId,"accountId" to a.id,"cutDate" to c.cutDate,"balanceType" to c.balanceType,"observedMinor" to c.observedMinor,"recordedMinor" to comparable,"differenceMinor" to diff,"reviewedIds" to JSONArray(c.reviewedIds),"status" to status,"reason" to "")
  }
 
- private suspend fun reconcile(c:F05Command.Reconcile,state:JSONObject,requestId:String) {
+ private suspend fun verifyBalances(c:F05Command.VerifyBalances,state:JSONObject) {
+  if (c.rows.isEmpty() || c.rows.distinctBy { it.accountId }.size != c.rows.size)
+   invalid("Revisá las cuentas seleccionadas.")
+  val now = Instant.now()
+  val day = BusinessTime.date(now).toString()
+  val accounts = snapshot(state, includeTermDebts = false).accounts.associateBy { it.id }
+  c.rows.forEachIndexed { index, row ->
+   val a = accounts[row.accountId] ?: invalid("Unknown account")
+   if (a.kind != "CASH" || a.archived || a.deleted || a.currency != row.currency ||
+       sub(a.balanceMinor, a.heldMinor) != row.recordedMinor)
+    invalid("El saldo al corte cambió. Revisá la comparación antes de ajustar.")
+   val id = "${c.requestId}:balance:$index"
+   val check = F05Command.Reconcile(id, a.id, day, "AVAILABLE", row.observedMinor, emptyList(),
+    holdsKnown = true, adjustFromRecordedMinor = row.recordedMinor)
+   // Recompute at today's cut too, since the snapshot can include future postings.
+   reconcile(check, state, id, now, batch = true)
+  }
+ }
+
+ private suspend fun reconcile(c:F05Command.Reconcile,state:JSONObject,requestId:String,now:Instant = Instant.now(),batch:Boolean = false) {
+  if (state.find("reconciliations", c.requestId) != null) invalid("Request key already used for different content")
   val comparison = comparison(c,state)
   state.appendRow("reconciliations",comparison)
   c.adjustFromRecordedMinor?.let { expected ->
@@ -740,8 +765,10 @@ class F05Repository(private val db: WealthDatabase) {
    if(comparison.getString("status") == "PROVISIONAL")
     invalid("La comparación provisional debe revisarse antes de ajustar.")
    if(comparison.getLong("differenceMinor") != 0L)
-    applyReconciliationAdjustment(state,comparison,"$requestId:adjustment","Comparar y ajustar saldo")
+    applyReconciliationAdjustment(state,comparison,"$requestId:adjustment","Comparar y ajustar saldo",now,batch)
   }
+  if (comparison.getString("status") == "MATCHED" && c.cutDate == BusinessTime.date(now).toString())
+   comparison.put("verifiedAtMillis", now.toEpochMilli())
  }
  private suspend fun resolve(c:F05Command.ResolveDifference,state:JSONObject) {
   if(c.reason.isBlank()) invalid("An adjustment reason is required")
@@ -750,13 +777,15 @@ class F05Repository(private val db: WealthDatabase) {
   applyReconciliationAdjustment(state,r,c.requestId,c.reason)
  }
 
- private suspend fun applyReconciliationAdjustment(state:JSONObject,r:JSONObject,operationId:String,reason:String) {
+ private suspend fun applyReconciliationAdjustment(state:JSONObject,r:JSONObject,operationId:String,reason:String,now:Instant = Instant.now(),batch:Boolean = false) {
   val a=account(r.getString("accountId"),state,false); val delta=r.getLong("differenceMinor")
   if(delta==0L) invalid("No difference to adjust")
   post(operationId,r.getString("cutDate"),"ADJUSTMENT",listOf(a to delta),0)
-  state.appendRow("operations",op(operationId,r.getString("cutDate"),"ADJUSTMENT",a.id,delta,category="Reconciliation adjustment",notes=reason,original=r.getString("id")))
+  state.appendRow("operations",op(operationId,r.getString("cutDate"),"ADJUSTMENT",a.id,delta,category=if (batch) "" else "Reconciliation adjustment",notes=reason,original=r.getString("id")))
   invalidateReconciliations(state,operationId)
   r.put("status","ADJUSTED").put("reason",reason).put("adjustmentId",operationId)
+  if (r.getString("cutDate") == BusinessTime.date(now).toString())
+   r.put("verifiedAtMillis", now.toEpochMilli())
  }
  suspend fun previewImport(rows:List<ImportRow>): List<ImportIssue> = db.withTransaction {
   val accounts=dao.accounts(); val state=load(); val postings=dao.postings(); val issues=mutableListOf<ImportIssue>()
@@ -960,6 +989,7 @@ class F05Repository(private val db: WealthDatabase) {
    state.getJSONArray("reconciliations").rows().forEach { r ->
     if(r.getString("accountId") !in accountMap || r.getString("balanceType") !in setOf("BOOKED","AVAILABLE") || r.getString("status") !in setOf("PROVISIONAL","MATCHED","DIFFERENCE","ADJUSTED","INVALIDATED")) fail()
     LocalDate.parse(r.getString("cutDate")); r.getString("reason")
+    if (r.has("verifiedAtMillis") && BusinessTime.date(Instant.ofEpochMilli(r.integer("verifiedAtMillis"))) != LocalDate.parse(r.getString("cutDate"))) fail()
     if(BigInteger.valueOf(r.integer("observedMinor")).subtract(BigInteger.valueOf(r.integer("recordedMinor")))!=BigInteger.valueOf(r.integer("differenceMinor"))) fail()
     val reviewed=r.getJSONArray("reviewedIds"); val ids=(0 until reviewed.length()).map { reviewed.getString(it) }
     if(ids.distinct().size!=ids.size || ids.any { it !in operationIds }) fail()

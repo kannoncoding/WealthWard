@@ -115,6 +115,10 @@
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/ColorThemes.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountMonth.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/CompactActions.kt
+!/app/src/test/java/io/github/kannoncoding/wealthward/ui/MovementMethodsTest.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/MovementMethods.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/BalanceVerification.kt
+!/app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/BalanceVerificationUiTest.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/LanguageSettings.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/EnglishCatalog.kt
 !/app/src/main/res/drawable-nodpi/cat_launch_art.png

@@ -226,6 +226,9 @@ internal fun MonthlySummary(
             accounts.values.forEachIndexed { index, account ->
                 SummaryAmountRow(account.name, BigDecimal.valueOf(account.balanceMinor, 2), account.currency,
                     onClick = { open("canonicalAccountDetail", account.id) })
+                VerificationInfo(account, ledger, compact = true) {
+                    open(if (account.canVerifyBalance) "verifyBalances" else "reconcile", account.id)
+                }
                 if (index < accounts.size - 1) HorizontalDivider(color = palette.divider)
             }
         }
@@ -271,6 +274,7 @@ internal fun MonthlySummary(
         }
         GoldClasp()
     }
+    Action(localized("Config · Preferencias")) { open("sectionPreferences", "") }
     if (!firstAccount) {
         BalanceCard(localized("Restante por pagar"), remainingToPay, ready = projection != null) {
             if (thisMonth.isNotEmpty()) {

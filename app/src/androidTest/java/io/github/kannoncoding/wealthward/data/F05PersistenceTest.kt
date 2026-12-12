@@ -17,6 +17,60 @@ class F05PersistenceTest {
  private fun database() = Room.inMemoryDatabaseBuilder(context,WealthDatabase::class.java).build()
  private suspend fun F05Repository.cash(id:String="a",amount:Long=50000000,currency:Currency=Currency.CRC,kind:String="CASH",product:String=id) = execute(F05Command.CreateAccount("create:$id",id,product,"Account $id",currency,kind,amount,"2026-01-01"))
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Invalid command must fail") } catch (_:DomainFailure) {} }
+ @Test fun availableBalancesVerifyTogetherAndSurviveRestore(): Unit = runBlocking {
+  val db = database()
+  val restoredDb = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash("a", 10_000)
+   ledger.cash("b", 20_000, Currency.USD)
+   ledger.cash("c", 30_000)
+   val today = java.time.LocalDate.now(BusinessTime.zone).toString()
+   ledger.execute(F05Command.CreateHold("hold", "a", 1_000, "Store", today))
+   val before = ledger.snapshot()
+   assertTrue(before.accounts.all { it.lastVerifiedAtMillis == null })
+   val rows = listOf(BalanceCheck("a", Currency.CRC, 9_000, 8_500),
+    BalanceCheck("b", Currency.USD, 20_000, 20_000), BalanceCheck("c", Currency.CRC, 30_000, 31_000))
+   val command = F05Command.VerifyBalances("batch", rows)
+   fails { ledger.execute(command.copy(rows = rows + rows.first())) }
+   fails { ledger.execute(command.copy(rows = rows.dropLast(1) + rows.last().copy(currency = Currency.USD))) }
+   fails { ledger.execute(command.copy(rows = rows.dropLast(1) + rows.last().copy(recordedMinor = 1))) }
+   assertEquals(before, ledger.snapshot())
+   ledger.execute(command)
+   val after = ledger.snapshot()
+   ledger.execute(command)
+   assertEquals(after, ledger.snapshot())
+   assertEquals(1, after.audit.count { it.requestId == "batch" })
+   assertEquals(3, after.reconciliations.size)
+   assertNotNull(after.accounts.map { it.lastVerifiedAtMillis }.distinct().single())
+   assertEquals(9_500L, after.accounts.single { it.id == "a" }.balanceMinor)
+   assertEquals(listOf(-500L, 1_000L), after.operations.map { it.amountMinor })
+   assertTrue(after.operations.all { it.type == "ADJUSTMENT" && it.category.isEmpty() && it.expenseMinor == 0L })
+   val restored = FinanceRepository(restoredDb)
+   restored.restoreFixture(repo.exportFixture())
+   assertEquals(after, restored.workspace.snapshot())
+  } finally { db.close(); restoredDb.close() }
+ }
+
+ @Test fun currentIndividualVerificationIsIndependentOfMovements(): Unit = runBlocking {
+  val db = database()
+  try {
+   val ledger = F05Repository(db)
+   ledger.cash("a", 10_000)
+   val today = java.time.LocalDate.now(BusinessTime.zone).toString()
+   val match = F05Command.Reconcile("match", "a", today, "BOOKED", 10_000, emptyList())
+   ledger.previewReconciliation(match)
+   assertNull(ledger.snapshot().accounts.single().lastVerifiedAtMillis)
+   ledger.execute(match)
+   val verified = ledger.snapshot().accounts.single().lastVerifiedAtMillis
+   assertNotNull(verified)
+   assertTrue(ledger.snapshot().operations.isEmpty())
+   ledger.execute(F05Command.Record("expense", "a", "EXPENSE", 100, today, "Store", "Food"))
+   assertEquals(verified, ledger.snapshot().accounts.single().lastVerifiedAtMillis)
+  } finally { db.close() }
+ }
+
  @Test fun accountOrderSurvivesRestoreAndLeavesLedgerDataIntact(): Unit = runBlocking {
   val db = database()
   try {
