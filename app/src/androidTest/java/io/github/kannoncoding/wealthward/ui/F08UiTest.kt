@@ -10,6 +10,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -124,10 +126,40 @@ class F08UiTest {
   val orderedRows = listOf("Próximamente", "Pagos al Día", "Ahorros", "Meta Sobrante")
   val rowTops = orderedRows.map { ui.onNodeWithText(it).getUnclippedBoundsInRoot().top }
   assertTrue(rowTops.zipWithNext().all { (above, below) -> above < below })
-  ui.onNodeWithText("Sin ahorros").performScrollTo().assertIsDisplayed()
+  ui.onNode(hasText("Ahorros") and hasText("Sin definir")).performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Ahorros").performScrollTo().performClick()
   ui.runOnIdle { assertEquals("summarySavings" to "", destinations.last()) }
   ui.onNodeWithText("Pronóstico de cierre").assertDoesNotExist()
+ }
+
+ @Test fun savingsIndicatorShowsOnlyMonthlyStatusAndOpensDetail() {
+  val planned = input.copy(comparison = ProjectionComparison(plannedSaving = listOf(Money(5_000, crc))))
+  val saving = ProjectionLine("saving", "Viaje", ProjectionComponent.SAVING, Money(5_000, crc))
+  val projection = mutableStateOf(project(planned.copy(lines = planned.lines + saving)))
+  val ledger = F05Snapshot(accounts = listOf(
+   AccountDetail("bills", "bills", "Facturas", crc, "CASH", null, false, 10000, 0, 10000, 0, emptyList(), null),
+  ))
+  var destination = ""
+  ui.setContent {
+   WealthTheme(false) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+     MonthlySummary("2026-10", due, ledger, F06Snapshot(), F07Snapshot(), projection.value) { route, _ -> destination = route }
+    }
+   }
+  }
+  ui.onNodeWithContentDescription("WealthWard").assertIsDisplayed()
+  ui.onNode(hasText("Ahorros") and hasContentDescription("Objetivo pendiente")).performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Sin ahorros").assertDoesNotExist()
+  ui.runOnIdle { projection.value = project(planned) }
+  ui.onNode(hasText("Ahorros") and hasContentDescription("Objetivo cumplido")).performScrollTo().performClick()
+  ui.runOnIdle { assertEquals("summarySavings", destination) }
+ }
+
+ @Test fun movementTransferUsesFullLabelAndExistingRoute() {
+  var destination = ""
+  ui.setContent { WealthTheme(false) { MovementActions { route, _ -> destination = route } } }
+  ui.onNodeWithContentDescription("Transferir entre cuentas").performClick()
+  ui.runOnIdle { assertEquals("transfer", destination) }
  }
 
  @Test fun paymentIndicatorDistinguishesNoRecordsFromPaidOnly() {

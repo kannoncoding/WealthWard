@@ -188,7 +188,16 @@ internal fun MonthlySummary(
             period, target, drafts, busy, submitPlan, onError, back, open)
         return
     }
-    Text(localized("Resumen"), style = MaterialTheme.typography.headlineLarge, fontSize = 25.sp, lineHeight = 31.sp)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(localized("Resumen"), style = MaterialTheme.typography.headlineLarge, fontSize = 25.sp, lineHeight = 31.sp)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            BrandLockup()
+        }
+    }
     if (!ready) return
     val firstAccount = ledger.accounts.none { !it.archived }
     if (firstAccount) {
@@ -241,10 +250,6 @@ internal fun MonthlySummary(
             UpcomingPaymentRow(due, month, today, onClick = due.paymentRoute()?.let { (route, argument) -> { open(route, argument) } })
         }
         UpcomingClasps()
-        val savingsTotal = currencies.mapNotNull { currency ->
-            activeSavings.filter { it.goal.currency == currency }.sumOf { BigDecimal.valueOf(it.fundedMinor, 2) }
-                .takeIf { it.signum() > 0 }?.let { ledgerAmount(it, currency) }
-        }
         val savingsMet = projection?.input?.comparison?.plannedSaving
             ?.takeIf { goals -> goals.any { it.minor > 0L } }
             ?.let { lines.none { it.component == ProjectionComponent.SAVING && (it.amount?.minor ?: 0L) > 0L } }
@@ -259,9 +264,7 @@ internal fun MonthlySummary(
                 else -> "No hay pagos registrados"
             }), state = if (hasObligations) overdue.isEmpty() else null,
                 dueToday = overdue.isEmpty() && dueToday.isNotEmpty()) { open("summaryPayments", "") }
-            SummaryIndicatorRow(localized("Ahorros"), savingsTotal.joinToString(" · ").takeIf { it.isNotEmpty() }
-                ?.let { localized("{0} ahorrados", it) } ?: localized("Sin ahorros"),
-                state = savingsMet) { open("summarySavings", "") }
+            SummaryIndicatorRow(localized("Ahorros"), state = savingsMet) { open("summarySavings", "") }
             SummaryIndicatorRow(localized("Meta Sobrante"), target?.let {
                 localized("Meta {0}", ledgerAmount(BigDecimal.valueOf(it.targetMinor, 2), it.targetCurrency))
             } ?: localized("Sin definir"), state = targetMet) { open("summaryTarget", "") }
@@ -289,7 +292,7 @@ internal fun MonthlySummary(
 }
 
 @Composable
-private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, dueToday: Boolean = false, open: () -> Unit) {
+private fun SummaryIndicatorRow(label: String, value: String? = null, state: Boolean?, dueToday: Boolean = false, open: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = open),
@@ -313,7 +316,7 @@ private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, d
                     state -> "✓"
                     else -> "×"
                 }
-                val status = if (dueToday) value else localized(if (state) "Objetivo cumplido" else "Objetivo pendiente")
+                val status = if (dueToday && value != null) value else localized(if (state) "Objetivo cumplido" else "Objetivo pendiente")
                 Box(
                     Modifier.size(36.dp).border(1.dp, color, CircleShape)
                         .clearAndSetSemantics { contentDescription = status },
@@ -322,9 +325,11 @@ private fun SummaryIndicatorRow(label: String, value: String, state: Boolean?, d
                     Text(glyph, color = color, style = MaterialTheme.typography.bodyMedium, fontSize = 22.sp, lineHeight = 26.sp)
                 }
             }
-            Text(value, Modifier.weight(1f, fill = false), color = palette.insetAccent,
-                textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge)
-            Text("›", color = palette.insetAccent, fontSize = 20.sp)
+            if (value != null || state == null) {
+                Text(value ?: localized("Sin definir"), Modifier.weight(1f, fill = false), color = palette.insetAccent,
+                    textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge)
+            }
+            if (value != null) Text("›", color = palette.insetAccent, fontSize = 20.sp)
         }
     }
 }

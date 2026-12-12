@@ -60,7 +60,7 @@ internal fun MovementActions(open: (String, String) -> Unit) {
         MovementAction(localized("Registrar ingreso"), R.drawable.ic_ww_movement_registrar_ingreso, "income"),
         MovementAction(localized("Compra a crédito"), R.drawable.ic_ww_movement_compra_acredito, "credit", localized("Compra con tarjeta de crédito")),
         MovementAction(localized("Pagar tarjeta"), R.drawable.ic_ww_movement_pagar_tarjeta, CARD_PAYMENT_OPTIONS, localized("Pagar tarjeta de crédito")),
-        MovementAction(localized("Transferir"), R.drawable.ic_ww_movement_transferir, "transfer", localized("Transferencia entre cuentas")),
+        MovementAction(localized("Transferir entre cuentas"), R.drawable.ic_ww_movement_transferir, "transfer"),
         MovementAction(localized("Retirar efectivo"), R.drawable.ic_ww_movement_retirar_efectivo, "withdraw"),
         MovementAction(localized("Conversión de moneda"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
         MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),

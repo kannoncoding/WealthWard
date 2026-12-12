@@ -580,7 +580,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   val background = when {
    classicSpecialScreen && cardPaymentActive -> SolidColor(CardPaymentBackground)
    classicSpecialScreen -> SolidColor(DebtReviewBackground)
-   calculatorActive && screenPalette.colorTheme.style == ThemeStyle.GRADIENT ->
+   calculatorActive && !screenPalette.isClassic ->
     Brush.verticalGradient(screenPalette.backgroundStops)
    calculatorActive -> SolidColor(screenPalette.base)
    palette.isClassic && (revisedMenuLayout || compactWorkspace) ->

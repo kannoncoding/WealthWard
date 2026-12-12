@@ -83,7 +83,7 @@ internal data class WealthPalette(
     val muted get() = if (isClassic) {
         if (isDark) Color(0xFFC7BBA5) else Color(0xFF655C4E)
     } else lerp(ink, panel, .12f)
-    val onAccent get() = if (isDark) base else Color.White
+    val onAccent get() = if (!isClassic) selection.text else if (isDark) base else Color.White
     val ornament get() = if (isClassic) Color(0xFFAF8A49) else accent
     val actionOutline get() = ink.copy(alpha = if (isClassic) .48f else .65f).compositeOver(panel)
     val navigationAccent get() = if (isClassic && !isDark) insetAccent else accent
@@ -109,7 +109,8 @@ private val dark = WealthPalette(
 )
 internal fun WealthPalette.balanceColor(sign: Int) = when {
     sign > 0 && isClassic -> if (isDark) Turquoise else classicLightBalanceAccent
-    sign > 0 -> if (isDark) positiveDark else positiveLight
+    sign > 0 -> green.text
+    sign < 0 && !isClassic -> red.text
     sign < 0 -> if (isDark) negativeDark else negativeLight
     else -> ink
 }
@@ -145,19 +146,7 @@ private val wealthTypography = Typography(
 
 internal fun wealthPalette(isDark: Boolean, theme: ColorTheme): WealthPalette {
     val classic = if (isDark) dark else light
-    return when (theme) {
-        ColorTheme.WEALTHWARD -> classic
-        ColorTheme.WEALTHWARD_GOLD -> {
-            val accent = theme.swatches[if (isDark) 3 else 2]
-            classic.copy(
-                accent = accent,
-                cardPositive = if (isDark) positiveLight else positiveDark,
-                selection = StatusColors(accent, classic.onAccent),
-                colorTheme = theme,
-            )
-        }
-        else -> themedPalette(theme, isDark)
-    }
+    return if (theme == ColorTheme.WEALTHWARD) classic else themedPalette(theme, isDark)
 }
 
 @Composable

@@ -48,6 +48,7 @@ app/src/main/java/io/github/kannoncoding/wealthward/ui/CalendarDateField.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/data/CategoryCatalogTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/Appearance.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/ColorThemes.kt
+app/src/test/java/io/github/kannoncoding/wealthward/ui/ColorThemesTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountMonth.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/CompactActions.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/LanguageSettings.kt

@@ -275,9 +275,9 @@ internal data class CalculatorImage(
             CalculatorImageRowLayout(nameLayout, amountLayout, variantLayout)
         }
         val totalLayouts = totals.map {
-            text(it, heading, 32f, palette?.onAccent?.toArgb() ?: if (dark) 0xFF006A68.toInt() else 0xFF00C2B5.toInt(), 268)
+            text(it, heading, 32f, palette?.cardInk?.toArgb() ?: if (dark) 0xFF006A68.toInt() else 0xFF00C2B5.toInt(), 268)
         }
-        val label = text(totalLabel, semiBold, 13f, palette?.onAccent?.toArgb() ?: if (dark) 0xFF423B31.toInt() else 0xFFEEE3CC.toInt(), 268)
+        val label = text(totalLabel, semiBold, 13f, palette?.cardInk?.toArgb() ?: if (dark) 0xFF423B31.toInt() else 0xFFEEE3CC.toInt(), 268)
         val totalGap = 4
         val totalHeight = 30 + label.height + totalLayouts.sumOf { it.height } + (totalLayouts.size - 1) * totalGap
         val rowsHeight = rows.sumOf { it.height.toLong() } + (entries.size - 1L) * 20
@@ -291,7 +291,7 @@ internal data class CalculatorImage(
             val canvas = Canvas(bitmap).apply { scale(scale.toFloat(), scale.toFloat()) }
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             paint.color = palette?.panel?.toArgb() ?: if (dark) 0xFF202020.toInt() else 0xFFFFF5DF.toInt()
-            if (palette != null && theme.style == ThemeStyle.GRADIENT) {
+            if (palette != null) {
                 paint.shader = LinearGradient(
                     0f, 0f, 0f, height.toFloat(),
                     palette.backgroundStops.map { it.toArgb() }.toIntArray(), null, Shader.TileMode.CLAMP,
@@ -329,7 +329,7 @@ internal data class CalculatorImage(
                 y += row.height
             }
             y += 15
-            paint.color = palette?.accent?.toArgb() ?: if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
+            paint.color = palette?.card?.toArgb() ?: if (dark) 0xFFEEE3CC.toInt() else 0xFF151515.toInt()
             canvas.drawRoundRect(28f, y, 330f, y + totalHeight, 12f, 12f, paint)
             canvas.drawTextLayout(label, 45f, y + 13)
             var totalTop = y + 17 + label.height
