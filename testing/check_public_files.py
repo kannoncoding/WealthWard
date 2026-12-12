@@ -10,10 +10,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = set("""
-app/src/test/java/io/github/kannoncoding/wealthward/ui/MovementMethodsTest.kt
-app/src/main/java/io/github/kannoncoding/wealthward/ui/MovementMethods.kt
-app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/BalanceVerificationUiTest.kt
-app/src/main/java/io/github/kannoncoding/wealthward/ui/BalanceVerification.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/DeleteAccountAction.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/ExpensePaymentReview.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/GuidedMovementProducts.kt

@@ -115,7 +115,6 @@ private val financeSections get() = linkedMapOf(
 internal const val ABOUT_CONFIGURATION = "sectionAbout"
 
 private val configSections get() = linkedMapOf(
- "sectionPreferences" to localized("Preferencias"),
  "sectionMonthPlan" to localized("Plan del mes"),
  "f06reminders" to localized("Recordatorios"),
  "sectionBackup" to localized("Respaldo y exportar"),

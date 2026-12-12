@@ -119,12 +119,7 @@ class F05UiTest {
   ui.onNodeWithText("5.125,00", substring = false).assertDoesNotExist()
   text("Monto recibido (USD)", "20")
   ui.onNodeWithContentDescription("Monto de salida (CRC)").assertTextContains("10250.00")
-  click("Revisar operación")
-  ui.onNodeWithText("Sale de Cuenta de prueba · CRC 10250.00").assertExists()
-  ui.onNodeWithText("Llega a Cuenta USD · USD 20.00").assertExists()
-  assertTrue(snapshot().operations.isEmpty())
-  ui.onNodeWithText("Confirmar operación").performClick()
-  saved()
+  click("Guardar"); saved()
   val result = snapshot()
   val transfer = result.operations.single()
   assertEquals("FX_TRANSFER", transfer.type)
@@ -238,60 +233,10 @@ class F05UiTest {
   assertEquals(49000000L, snapshot().accounts.first { it.id == "a" }.balanceMinor)
  }
 
- @Test fun unifiedExpenseKeepsDraftWhenChangingPaymentMethodAndPostsOnlyCardDebt() {
-  runBlocking {
-   repo.execute(F05Command.CreateAccount("setup-card", "card", "credit-test", "Visa", Currency.CRC,
-    "LIABILITY", 0, "2026-01-01", creditLimitMinor = 5000000))
-  }
-  val accounts = snapshot()
-  ui.runOnIdle { state.value = accounts }
-  open("expense", "a")
-  expense()
-  ui.onNodeWithContentDescription("¿Cómo pagaste?").performScrollTo().performClick()
-  ui.onNodeWithText("Efectivo").performClick()
-  ui.onNodeWithText("Efectivo de prueba · CRC").assertExists()
-  ui.onNodeWithContentDescription("¿Cómo pagaste?").performScrollTo().performClick()
-  ui.onNodeWithText("Tarjeta de crédito").performClick()
-  ui.onNodeWithContentDescription("Monto/Importe").assertTextContains("15000")
-  click("Confirmar compra"); saved()
-  val result = snapshot()
-  val purchase = result.operations.single()
-  assertEquals("CREDIT_PURCHASE", purchase.type)
-  assertEquals("Alimentos", purchase.category)
-  assertEquals(today(), purchase.date)
-  assertEquals(50000000L, result.accounts.single { it.id == "a" }.balanceMinor)
-  assertEquals(-1500000L, result.accounts.single { it.id == "card" }.balanceMinor)
- }
-
- @Test fun pendingChargeUsesSelectedAccountAndCanBeConfirmedOrReleasedOnce() {
-  for (confirm in listOf(false, true)) {
-   open("hold", "b")
-   ui.onNodeWithText("Cuenta destino · CRC").assertExists()
-   text("Comercio", "Hotel")
-   text("Monto/Importe retenido", "25")
-   click("Guardar"); saved()
-   val pending = snapshot().holds.single { it.status == "PENDING" }
-   assertEquals("b", pending.accountId)
-   if (confirm) {
-    open("confirmHold", pending.id)
-    text("Categoría del cargo", "Hospedaje")
-    click("Verifiqué que el cargo está contabilizado; sustituye la retención")
-   } else {
-    open("releaseHold", pending.id)
-    click("Verifiqué que la autorización fue liberada sin cargo")
-   }
-   click("Guardar"); saved()
-   assertEquals(0L, snapshot().accounts.single { it.id == "b" }.heldMinor)
-  }
-  assertEquals(2500L, snapshot().operations.single().expenseMinor)
- }
-
  @Test fun t03AtomicTransferAndWithdrawalAndT10NoImplicitAdjustment() {
   open("transfer")
   text("Monto/Importe real de salida", "50000")
-  click("Revisar operación")
-  ui.onNodeWithText("Confirmar operación").performClick()
-  saved()
+  click("Guardar"); saved()
   assertEquals(50000000L, snapshot().accounts.sumOf { it.balanceMinor })
   open("withdraw")
   text("Monto/Importe real de salida", "10000")

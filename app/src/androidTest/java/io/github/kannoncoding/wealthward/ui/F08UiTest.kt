@@ -160,14 +160,6 @@ class F08UiTest {
   ui.setContent { WealthTheme(false) { MovementActions { route, _ -> destination = route } } }
   ui.onNodeWithContentDescription("Transferir entre cuentas").performClick()
   ui.runOnIdle { assertEquals("transfer", destination) }
-  ui.onNodeWithContentDescription("Registrar pago").performClick()
-  ui.runOnIdle { assertEquals("summaryPayments", destination) }
-  ui.onNodeWithContentDescription("Pagar tarjeta de crédito").performClick()
-  ui.runOnIdle { assertEquals(CARD_PAYMENT_OPTIONS, destination) }
-  ui.onNodeWithText("Autorizar retención").assertDoesNotExist()
-  ui.onNodeWithText("Compra a crédito").assertDoesNotExist()
-  ui.onNodeWithText("Conversión de moneda").assertDoesNotExist()
-  ui.onNodeWithText("Retirar efectivo").assertDoesNotExist()
  }
 
  @Test fun paymentIndicatorDistinguishesNoRecordsFromPaidOnly() {

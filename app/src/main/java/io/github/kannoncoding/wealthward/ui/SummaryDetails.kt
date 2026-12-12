@@ -92,7 +92,7 @@ internal fun SummaryDetails(
                     UpcomingPaymentRow(due, month, today, onClick = paymentRoute?.let { (screen, arg) -> { open(screen, arg) } })
                 }
             }
-            SummaryDetailAction(localized("Volver"), onClick = back)
+            SummaryDetailAction(returnLabel, onClick = back)
         }
         "summarySavings" -> {
             savings.forEach { status ->

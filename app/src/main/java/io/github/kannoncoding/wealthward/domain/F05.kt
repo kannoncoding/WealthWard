@@ -51,8 +51,7 @@ data class ExpenseExchange(val currency: Currency, val originalMinor: Long, val 
 }
 data class CreditPaymentAllocation(val purchaseId: String, val minor: Long, val purposeId: String? = null, val sourceMinor: Long? = null)
 enum class CashAccountSubtype { SAVINGS, PENSION, ASSOCIATION, OTHER }
-data class AccountDetail(val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingDate: String?, val archived: Boolean, val balanceMinor: Long, val reservedMinor: Long, val unassignedMinor: Long, val heldMinor: Long, val reserves: List<ReserveBalance>, val lastReconciliation: ReconciliationDetail?, val creditLimitMinor: Long = 0, val openingMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null, val hiddenFromSummary: Boolean = false, val deleted: Boolean = false, val lastVerifiedAtMillis: Long? = null)
-data class BalanceCheck(val accountId: String, val currency: Currency, val recordedMinor: Long, val observedMinor: Long)
+data class AccountDetail(val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingDate: String?, val archived: Boolean, val balanceMinor: Long, val reservedMinor: Long, val unassignedMinor: Long, val heldMinor: Long, val reserves: List<ReserveBalance>, val lastReconciliation: ReconciliationDetail?, val creditLimitMinor: Long = 0, val openingMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null, val hiddenFromSummary: Boolean = false, val deleted: Boolean = false)
 data class ReserveBalance(val accountId: String, val purposeId: String, val name: String, val minor: Long)
 data class ReserveEffect(val accountId: String, val purposeId: String, val minor: Long)
 
@@ -135,7 +134,6 @@ sealed interface F05Command {
  data class FundReserve(override val requestId: String, val accountId: String, val purposeId: String, val name: String, val amountMinor: Long): F05Command
  data class Redistribute(override val requestId: String, val accountId: String, val fromPurposeId: String, val toPurposeId: String, val toName: String, val amountMinor: Long): F05Command
  data class Reconcile(override val requestId: String, val accountId: String, val cutDate: String, val balanceType: String, val observedMinor: Long, val reviewedIds: List<String>, val holdsKnown: Boolean = false, val adjustFromRecordedMinor: Long? = null): F05Command
- data class VerifyBalances(override val requestId: String, val rows: List<BalanceCheck>): F05Command
  data class EditReconciliation(override val requestId: String, val reconciliationId: String, val values: Reconcile): F05Command
  data class DeleteReconciliation(override val requestId: String, val reconciliationId: String): F05Command
  data class ResolveDifference(override val requestId: String, val reconciliationId: String, val reason: String): F05Command

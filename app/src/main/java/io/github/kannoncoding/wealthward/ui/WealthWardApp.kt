@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -39,6 +38,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
 
+private val Tabs get() = listOf(localized("Resumen"), localized("Movimientos"), localized("Finanzas"), localized("Config"))
 internal fun money(minor: Long, currency: Currency) = "${currency.name} ${BigDecimal.valueOf(minor, 2).toPlainString()}"
 internal fun decimal(minor: Long) = BigDecimal.valueOf(minor, 2).toPlainString()
 internal fun total(values: Iterable<Long>) = values.fold(BigDecimal.ZERO) { sum, value -> sum.add(BigDecimal.valueOf(value, 2)) }.toPlainString()
@@ -63,8 +63,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
 @Composable fun WealthWardApp(container: AppContainer) {
  val context = LocalContext.current
  val preferences = remember(context) { context.getSharedPreferences("appearance", 0) }
- var simplified by remember { mutableStateOf(preferences.getBoolean("simplified", false)) }
- val tabs = listOf(localized("Resumen"), if (simplified) localized("Cuentas") else localized("Movimientos"), localized("Finanzas"), localized("Config"))
  var appearance by remember { mutableStateOf(Appearance.entries.firstOrNull { it.name == preferences.getString("mode", null) } ?: Appearance.SYSTEM) }
  var uiSize by remember { mutableStateOf(UiSize.entries.firstOrNull { it.name == preferences.getString("ui_size", null) } ?: UiSize.STANDARD) }
  var colorTheme by remember {
@@ -156,8 +154,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var paymentFromSummary by rememberSaveable { mutableStateOf(false) }
   var paymentIsIncome by rememberSaveable { mutableStateOf(false) }
   var summaryPaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-  var verifiedAccountIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-  val verificationDraft = rememberSaveableStateHolder()
   var creditPurchaseId by rememberSaveable { mutableStateOf("") }
   var purchasePaymentReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
   var conversionReceipt by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -183,7 +179,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    }
   }
   var accountId by rememberSaveable { mutableStateOf("") }
-  val accountSection = screen == "sectionFinancialAccounts" || (simplified && selected == 1 && screen.isEmpty())
+  val accountSection = screen == "sectionFinancialAccounts"
   val accountDetail = accountSection && accountId.isNotEmpty()
   val accountHistoryTitle = when (screen) {
    "accountBills" -> localized("Gastos y apps del mes")
@@ -233,7 +229,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var formRevision by remember(draftScope) { mutableIntStateOf(0) }
   val missingMovement = if (ready && screen != "fx") missingMovementProduct(screen, subject, snapshot, drafts) else null
   val conversionPicker = if (screen == "fx") drafts.get("picker") else ""
-  val hasDraftForm = screen !in setOf("verifyBalances", "balancesSaved") && (screen !in summaryDetailScreens || screen == "summaryTargetEdit") && screen.isNotEmpty() && missingMovement == null && accountHistoryTitle == null && !screen.startsWith("section") &&
+  val hasDraftForm = (screen !in summaryDetailScreens || screen == "summaryTargetEdit") && screen.isNotEmpty() && missingMovement == null && accountHistoryTitle == null && !screen.startsWith("section") &&
    !screen.startsWith("f10") && screen !in setOf("upcoming", "f08", "creditPurchaseReceipt", "summaryPaymentReceipt", "salaryScheduleReceipt", "purchasePaymentSaved", "accountOrder", "accountOrderSaved")
   val errorFocus = remember { FocusRequester() }
   val exportMessages = remember { SnackbarHostState() }
@@ -278,7 +274,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    failure = ""
   }
   fun open(action: String, id: String = "") {
-   if (action == "verifyBalances") verificationDraft.removeState("balanceInputs")
    val targetMonth = if (action == "f06template" && screen in setOf("sectionBills", "sectionBillsEdit")) {
     occurrenceMonth
    } else currentMonth
@@ -393,17 +388,14 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   fun submit(command: F05Command) {
    if (busy) return
    val creditAccount = (command as? F05Command.Record)?.takeIf {
-    screen in setOf("credit", "expense") && it.type == "CREDIT_PURCHASE" && !it.previouslyDeducted
+    screen == "credit" && it.type == "CREDIT_PURCHASE" && !it.previouslyDeducted
    }?.let { purchase -> snapshot.accounts.firstOrNull { it.id == purchase.accountId } }
    busy = true; failure = ""
    scope.launch {
     try {
      repository.execute(command)
      drafts.clear()
-     if (command is F05Command.VerifyBalances) {
-      screen = "balancesSaved"
-      verifiedAccountIds = command.rows.mapTo(arrayListOf()) { it.accountId }
-     } else if (command is F05Command.CreateAccount && screen == "account" && subject.startsWith("movement-origin:")) {
+     if (command is F05Command.CreateAccount && screen == "account" && subject.startsWith("movement-origin:")) {
       val field = subject.substringAfterLast(':')
       previousPage()
       if (screen == CARD_PAYMENT_OPTIONS && field == "destination") subject = command.id
@@ -415,11 +407,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      } else if (command is F05Command.CreateAccount && screen == "account" && subject == "credit-origin") {
       previousPage()
       Drafts(saved, draftPreferences).apply {
-       this.scope = "$screen:${android.net.Uri.encode(subject)}"
-       if (screen == "expense") {
-        set("expenseMethod", ExpenseMethod.CARD.name)
-        set("account-CARD", command.id)
-       } else set("account", command.id)
+       this.scope = "credit:${android.net.Uri.encode(subject)}"
+       set("account", command.id)
       }
      } else if (command is F05Command.CreateAccount && screen == "account" && subject.startsWith("saving-origin:")) {
       previousPage()
@@ -581,7 +570,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   }
   val scroll = key(selected, screen, subject, accountId) { rememberScrollState() }
   val compactMenuHome = screen.isEmpty() && selected in 2..3
-  val movementHome = screen.isEmpty() && selected == 1 && !simplified
+  val movementHome = screen.isEmpty() && selected == 1
   val savingsHome = screen == "sectionFinancialSavings" || screen == "sectionFinancialProjects"
   val conversionHome = screen == "fx" || screen == "conversionReceipt"
   val compactWorkspace = movementHome || savingsHome || conversionHome
@@ -599,7 +588,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
    else -> Brush.verticalGradient(palette.backgroundStops)
   }
   Scaffold(containerColor = palette.gradientEnd, contentColor = palette.ink, snackbarHost = { SnackbarHost(exportMessages) }, bottomBar = {
-   if (screen.isEmpty()) WealthNavigationBar(tabs, selected.coerceAtMost(tabs.lastIndex), icons = listOf(0, if (simplified) 3 else 1, 2, 4), onSelect = ::selectTab)
+   if (screen.isEmpty()) WealthNavigationBar(Tabs, selected.coerceAtMost(Tabs.lastIndex), icons = listOf(0, 1, 2, 4), onSelect = ::selectTab)
   }) { padding ->
    Box(Modifier.fillMaxSize().background(background).padding(padding), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
     if (cardPaymentActive && missingMovement == null) {
@@ -652,7 +641,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      val savingsProjects = screen == "sectionFinancialProjects"
      val inlineSectionTitle = savingsHome || conversionHome || screen in setOf(
       "sectionBills", "sectionBillsEdit", "sectionMonthPlan", "sectionAppearance", "sectionColorTheme",
-      "sectionCategories", "sectionCategoryOrder", "sectionPreferences",
+      "sectionCategories", "sectionCategoryOrder",
      )
      if (savingsHome || conversionHome) Row(Modifier.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.size(44.dp, 48.dp).clickable(enabled = !busy, role = Role.Button, onClick = ::back)
@@ -702,9 +691,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen in summaryDetailScreens -> summaryDetailTitle(screen)
       accountHistoryTitle != null -> accountHistoryTitle
       screen.startsWith("section") -> configurationTitle(screen)
-      screen.isEmpty() -> tabs[selected.coerceAtMost(tabs.lastIndex)]
-      screen == "verifyBalances" -> localized("Actualizar saldos")
-      screen == "balancesSaved" -> localized("Saldos actualizados")
+      screen.isEmpty() -> Tabs[selected.coerceAtMost(Tabs.lastIndex)]
       screen == "upcoming" -> localized("Próximamente")
       screen == "summaryPaymentReceipt" -> localized(if (paymentIsIncome) "Recepción registrada" else "Pago registrado")
       screen == "accountOrder" -> localized("Orden de cuentas")
@@ -725,8 +712,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen == "creditPurchaseReceipt" -> localized("Compra registrada")
       screen == "apartMoney" -> localized("Apartar dinero")
       screen == "credit" -> localized("Compra a crédito")
-      screen == "transfer" -> localized("Transferir entre cuentas")
-      screen == "hold" -> localized("Registrar cargo pendiente")
       screen == "account" && subject == "credit-origin" -> localized("Crear tarjeta")
       screen == "account" && subject == "summary-first-account" -> localized("Nueva cuenta")
       screen == "f06template" -> {
@@ -761,32 +746,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        if (conversionReceipt.size == 2) CurrencyConversionReceipt(conversionReceipt[0], conversionReceipt[1], ::back)
       } else if (missingMovement != null) {
        MissingMovementProductContent(missingMovement, drafts, busy, { open("account", missingMovement.route) }, ::back)
-      } else if (screen == "sectionPreferences") {
-       DetailPreference(simplified, ::back) { choice ->
-        preferences.edit().putBoolean("simplified", choice).apply()
-        simplified = choice
-        backStack = arrayListOf()
-        selected = 0
-        screen = ""
-        accountId = ""
-        subject = ""
-       }
-      } else if (screen == "verifyBalances") {
-       verificationDraft.SaveableStateProvider("balanceInputs") {
-        VerifyBalances(snapshot, subject, busy, ::back, ::submit, onStepChange = {
-         failure = ""
-         scope.launch { scroll.scrollTo(0) }
-        }, reconcile = { open("reconcile", it) })
-       }
-      } else if (screen == "balancesSaved") {
-       snapshot.accounts.filter { it.id in verifiedAccountIds }.forEach { account ->
-        Panel {
-         Text(account.name, fontWeight = FontWeight.Bold)
-         Text(availableLabel(account))
-         VerificationInfo(account, snapshot)
-        }
-       }
-       Action(localized("Listo"), accent = true) { back() }
       } else if (screen == "accountOrder") {
        AccountOrder(snapshot.accounts.filterNot { it.archived }, busy, isDark) { orderedIds ->
         submit(F05Command.ReorderAccounts(newId(), orderedIds))
@@ -938,10 +897,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        projection.result, detail = screen, drafts = drafts, busy = busy,
        submitPlan = ::submitPlan, onError = { failure = it }, back = ::back, open = ::open)
       screen.isEmpty() && selected == 0 -> MonthlySummary(currentMonth,currentDay,snapshot,plan,commitmentPlan,projection.result,ready = ready, open = ::openSummaryRoute)
-      movementHome -> {
+      screen.isEmpty() && selected == 1 -> {
        val month = YearMonth.parse(currentMonth).minusMonths(if (previousMovementMonth) 1L else 0L)
        val monthKey = month.toString()
-       val holds = snapshot.holds.filter { it.visibleInMonth(monthKey) }
+       val holds = snapshot.holds.filter { it.date.startsWith(monthKey) }
        val historyExists = snapshot.operations.isNotEmpty()
        val hasFilter = movementCategory.isNotEmpty() || filter.isNotBlank()
        val movements = snapshot.operations.filter { operation ->
@@ -950,7 +909,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          (listOf(operation.historyTitle(), operation.date, ledgerDate(operation.date), operation.notes).any { it.contains(filter.trim(), true) } ||
           operation.matchesCategory(filter.trim()))
        }
-       MovementActions(moreContent = { MoreMovementOperations(snapshot, ::open) }, open = ::open)
+       MovementActions(::open)
        if (historyExists || snapshot.holds.isNotEmpty()) {
         Text(ledgerMonth(month), style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp))
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -972,7 +931,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         }
         GoldClasp()
        }
-       if (movements.isEmpty() && holds.isEmpty() && ready) {
+       if (movements.isEmpty() && ready) {
         MovementEmptyState(historyExists, hasFilter) {
          movementCategory = ""
          filter = ""
@@ -995,13 +954,12 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
            (it.bookedDate ?: it.date).startsWith(currentMonth) && it.inCategory(accountMovementCategory) &&
             (it.matchesCategory(filter.trim()) || listOf(it.merchant, it.date, ledgerDate(it.date), it.type).any { part -> part.contains(filter.trim(), true) })
           }
-          val holds = snapshot.holds.filter { it.accountId == account.id && it.visibleInMonth(currentMonth) }
-          if (movements.isEmpty() && holds.isEmpty()) MovementEmptyState(history.isNotEmpty(), accountMovementCategory.isNotEmpty() || filter.isNotBlank()) {
+          if (movements.isEmpty()) MovementEmptyState(history.isNotEmpty(), accountMovementCategory.isNotEmpty() || filter.isNotBlank()) {
            accountMovementCategory = ""
            filter = ""
           }
           OperationCards(snapshot, movements, ::open)
-          HoldCards(snapshot.copy(holds = holds), ::open)
+          HoldCards(snapshot.copy(holds = snapshot.holds.filter { it.accountId == account.id && it.date.startsWith(currentMonth) }), ::open)
          }
          "accountStatements" -> AccountStatementHistory(snapshot, commitmentPlan, account, ::open)
         }
@@ -1014,17 +972,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          var confirmDelete by rememberSaveable(account.id) { mutableStateOf(false) }
          val bills = monthlyBills[account.id].orEmpty()
          AccountCard(account, bills, detailed = true)
-         if (!account.archived) VerificationInfo(account, snapshot) {
-          open(if (account.kind == "CASH") "verifyBalances" else "reconcile", account.id)
-         }
          AccountMonthActions { route -> open(route) }
-         val pendingCharges = snapshot.holds.filter {
-          it.accountId == account.id && it.isOutstanding
-         }
-         if (pendingCharges.isNotEmpty()) {
-          Text(localized("Cargos pendientes"), style = MaterialTheme.typography.titleMedium)
-          HoldCards(snapshot.copy(holds = pendingCharges), ::open)
-         }
          GoldClasp()
          Text(localized("Más opciones"), style = MaterialTheme.typography.titleLarge)
          AccountActions(buildList {
@@ -1032,9 +980,6 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
           add(CompactAction(if (account.archived) localized("Restaurar cuenta archivada") else localized("Archivar cuenta"), if (account.archived) localized("Restaurar") else localized("Archivar")) { open("archive", account.id) })
           if (!account.archived) {
            add(CompactAction(localized("Comparar con el banco"), localized("Conciliar")) { open("reconcile", account.id) })
-           if (account.expenseMethod != ExpenseMethod.CASH) {
-            add(CompactAction(localized("Registrar cargo pendiente"), localized("Registrar cargo pendiente")) { open("hold", account.id) })
-           }
            if (account.kind == "LIABILITY") {
             add(CompactAction(localized("Registrar compra en esta tarjeta"), localized("Compra")) { open("credit", account.id) })
             add(CompactAction(localized("Opciones de pago de tarjeta"), localized("Pagar tarjeta")) { open(CARD_PAYMENT_OPTIONS, account.id) })
@@ -1067,16 +1012,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         }
        } else {
         Action(localized("Crear cuenta"), accent = true) { open("account") }
-        if (snapshot.accounts.any { it.canVerifyBalance }) {
-         Action(localized("Actualizar saldos"), accentText = true) { open("verifyBalances") }
-        }
         Action(localized("Importar cuentas")) { open("import") }
         snapshot.accounts.filterNot { it.deleted }.forEachIndexed { index, account ->
          if (index > 0) GoldClasp()
          AccountCard(account, monthlyBills[account.id].orEmpty()) { rememberPage(); accountId = account.id; filter = ""; success = "" }
-         if (!account.archived) VerificationInfo(account, snapshot) {
-          open(if (account.canVerifyBalance) "verifyBalances" else "reconcile", account.id)
-         }
         }
         Action(localized("Reordenar cuentas"), enabled = snapshot.accounts.count { !it.archived } > 1) { open("accountOrder") }
        }
@@ -1224,32 +1163,6 @@ private fun OperationDetail.historyTitle() =
  }
 }
 
-private fun OperationDetail.canManage() = !voided && !id.endsWith(":fee") &&
- type !in setOf("REFUND", "REVERSAL", "ADJUSTMENT", "DEBT_PAYMENT", "DEBT_ADJUSTMENT", "DEBT_REVERSAL")
-
-@Composable private fun MoreMovementOperations(snapshot: F05Snapshot, open: (String, String) -> Unit) {
- val candidates = snapshot.operations.filter { it.canManage() }.sortedByDescending { it.bookedDate ?: it.date }
- if (candidates.isEmpty()) {
-  Text(localized("No hay movimientos para editar, anular o reembolsar."))
-  return
- }
- var expanded by remember { mutableStateOf(false) }
- var selectedId by rememberSaveable { mutableStateOf("") }
- Box {
-  Action(localized("Elegir movimiento para editar, anular o reembolsar")) { expanded = true }
-  DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
-   candidates.forEach { item ->
-    val account = snapshot.accounts.find { it.id == item.accountId }
-    DropdownMenuItem(text = {
-     Text(listOf(item.historyTitle(), ledgerDate(item.bookedDate ?: item.date), account?.name.orEmpty(),
-      money(item.amountMinor, account?.currency ?: Currency.CRC)).joinToString(" · "))
-    }, onClick = { selectedId = item.id; expanded = false })
-   }
-  }
- }
- candidates.find { it.id == selectedId }?.let { OperationCards(snapshot, listOf(it), open) }
-}
-
 @Composable private fun OperationCards(snapshot: F05Snapshot, operations: List<OperationDetail>, open: (String, String) -> Unit, compact: Boolean = false) {
  val categoryNames = snapshot.categories.associate { it.id to it.name }
  fun categoryLabel(value: String) = categoryNames[categoryId(value)] ?: value
@@ -1314,7 +1227,8 @@ private fun OperationDetail.canManage() = !voided && !id.endsWith(":fee") &&
    val allocationCurrency = snapshot.accounts.find { it.id == operation.destinationId }?.currency ?: currency
    operation.creditAllocations.forEach { allocation -> Text(localized("Aplicado a {0}: {1} · ", snapshot.operations.find { it.id == allocation.purchaseId }?.merchant ?: localized("Compra"), ledgerAmount(BigDecimal.valueOf(allocation.minor, 2), allocationCurrency)) + if (allocation.purposeId == null) localized("Sin asignar") else localized("Reserva financiada")) }
    operation.splits.forEach { Text("${categoryLabel(it.category)}: ${amount(it.minor)}", style = MaterialTheme.typography.bodySmall) }
-   if (operation.canManage()) {
+   val feeChild = operation.id.endsWith(":fee")
+   if (!operation.voided && !feeChild && operation.type !in listOf("REFUND", "REVERSAL", "ADJUSTMENT", "DEBT_PAYMENT", "DEBT_ADJUSTMENT", "DEBT_REVERSAL")) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
      if (operation.type in listOf("EXPENSE", "INCOME", "CREDIT_PURCHASE")) CompactRecordAction(localized("Editar")) { open("correct", operation.id) }
      if (!operation.fullCardPayment && operation.type in listOf("TRANSFER", "FX_TRANSFER", "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT")) CompactRecordAction(localized("Editar")) { open("correctTransfer", operation.id) }
@@ -1327,12 +1241,6 @@ private fun OperationDetail.canManage() = !voided && !id.endsWith(":fee") &&
  }
  }
 }
-internal val HoldDetail.isOutstanding: Boolean
- get() = status == "PENDING" || status == "AUTHORIZED" || status == "ACTIVE"
-
-internal fun HoldDetail.visibleInMonth(month: String) =
- date.startsWith(month) || (isOutstanding && date < month)
-
 @Composable private fun HoldCards(snapshot: F05Snapshot, open: (String, String) -> Unit) {
  snapshot.holds.forEachIndexed { index, hold ->
   if (index > 0) GoldClasp()
@@ -1345,7 +1253,7 @@ internal fun HoldDetail.visibleInMonth(month: String) =
    }
    val amount = ledgerAmount(BigDecimal.valueOf(hold.minor, 2), account?.currency ?: Currency.CRC)
    RecordHeading(localized("Retención · {0}", status), "${hold.merchant}\n${account?.name.orEmpty()} · $amount\n${ledgerDate(hold.date)} · " + when (hold.status) { "PENDING", "AUTHORIZED", "ACTIVE" -> localized("Autorización pendiente, separada del libro"); "CONFIRMED" -> localized("Sustituida por un único cargo contabilizado"); else -> localized("Liberada sin cargo") })
-   if (hold.isOutstanding) { Action(localized("Confirmar cargo contabilizado"), onClick = { open("confirmHold", hold.id) }); Action(localized("Liberar retención"), onClick = { open("releaseHold", hold.id) }) }
+   if (hold.status in listOf("PENDING", "AUTHORIZED", "ACTIVE")) { Action(localized("Confirmar cargo contabilizado"), onClick = { open("confirmHold", hold.id) }); Action(localized("Liberar retención"), onClick = { open("releaseHold", hold.id) }) }
   }
  }
 }

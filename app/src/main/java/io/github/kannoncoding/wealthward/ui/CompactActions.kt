@@ -28,10 +28,6 @@ import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,17 +51,19 @@ internal fun recordAction(title: String, subject: String, enabled: Boolean = tru
     CompactAction("$title · $subject", title, enabled, onClick = onClick)
 
 @Composable
-internal fun MovementActions(moreContent: @Composable () -> Unit = {}, open: (String, String) -> Unit) {
-    var more by rememberSaveable { mutableStateOf(false) }
+internal fun MovementActions(open: (String, String) -> Unit) {
     val palette = LocalPalette.current
     val spacing = LocalUiSize.current.spacingScale
     val dark = palette.isDark
     val primary = MovementAction(localized("Registrar gasto"), R.drawable.ic_ww_movement_registrar_gasto, "expense")
     val actions = listOf(
         MovementAction(localized("Registrar ingreso"), R.drawable.ic_ww_movement_registrar_ingreso, "income"),
-        MovementAction(localized("Transferir"), R.drawable.ic_ww_movement_transferir, "transfer", localized("Transferir entre cuentas")),
+        MovementAction(localized("Compra a crédito"), R.drawable.ic_ww_movement_compra_acredito, "credit", localized("Compra con tarjeta de crédito")),
         MovementAction(localized("Pagar tarjeta"), R.drawable.ic_ww_movement_pagar_tarjeta, CARD_PAYMENT_OPTIONS, localized("Pagar tarjeta de crédito")),
-        MovementAction(localized("Registrar pago"), R.drawable.ic_ww_movement_compra_acredito, "summaryPayments"),
+        MovementAction(localized("Transferir entre cuentas"), R.drawable.ic_ww_movement_transferir, "transfer"),
+        MovementAction(localized("Retirar efectivo"), R.drawable.ic_ww_movement_retirar_efectivo, "withdraw"),
+        MovementAction(localized("Conversión de moneda"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
+        MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),
     )
     val fill = palette.classicColor(if (dark) Color(0xFF242322) else Color(0xFFFAF1E1), palette.panel)
     val textColor = palette.classicColor(if (dark) Color(0xFFF6EDDD) else Color(0xFF151515), palette.ink)
@@ -83,8 +81,6 @@ internal fun MovementActions(moreContent: @Composable () -> Unit = {}, open: (St
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        Action(if (more) localized("Menos operaciones") else localized("Más operaciones")) { more = !more }
-        if (more) moreContent()
     }
 }
 
