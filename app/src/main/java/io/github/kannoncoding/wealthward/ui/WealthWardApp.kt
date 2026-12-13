@@ -1203,7 +1203,7 @@ internal fun OperationDetail.historyTitle() =
   key(operation.id) {
    var expanded by rememberSaveable { mutableStateOf(false) }
    val currency = account?.currency ?: Currency.CRC
-   fun amount(minor: Long) = ledgerAmount(BigDecimal.valueOf(minor, 2), currency)
+   fun amount(minor: Long) = compactAmount(BigDecimal.valueOf(minor, 2), currency)
    val displayedAmount = when (operation.type) {
     "EXPENSE", "CREDIT_PURCHASE" -> if (operation.amountMinor > 0L) -operation.amountMinor else operation.amountMinor
     else -> operation.amountMinor
@@ -1250,22 +1250,22 @@ internal fun OperationDetail.historyTitle() =
    if (operation.refundedMinor > 0) Text(localized("Reembolsado {0}", amount(operation.refundedMinor)))
    if (effectiveDate != operation.date) Text(localized("Fecha de operación: {0}", ledgerDate(operation.date)))
    operation.destinationId?.let { id -> snapshot.accounts.find { it.id == id }?.let { target ->
-    Text(localized("Destino {0} · {1}", target.name, operation.destinationMinor?.let { ledgerAmount(BigDecimal.valueOf(it, 2), target.currency) }.orEmpty()))
+    Text(localized("Destino {0} · {1}", target.name, operation.destinationMinor?.let { compactAmount(BigDecimal.valueOf(it, 2), target.currency) }.orEmpty()))
    } }
    if (operation.rate != null) Text(localized("Tasa registrada {0} · {1} · {2}", operation.rate, operation.rateSource.orEmpty(), ledgerDate(operation.rateDate ?: operation.date)))
    operation.exchange?.let { exchange ->
-    Text(localized("Importe original: {0}", money(exchange.originalMinor,exchange.currency)))
-    Text(localized("Tipo de cambio manual · US$ 1 = ₡ {0}",exchange.rateCrcPerUsd))
+    Text(localized("Importe original: {0}", compactAmount(BigDecimal.valueOf(exchange.originalMinor, 2), exchange.currency)))
+    Text(localized("Tipo de cambio manual · $ 1 = ₡ {0}",exchange.rateCrcPerUsd))
    }
    if (operation.previouslyDeducted && operation.type != "REVERSAL") Text(localized("Ya descontado de la cuenta"))
    if (operation.type == "CREDIT_PURCHASE" && !operation.previouslyDeducted) {
     val remainder = purchaseRemainder(operation)
-    Text(localized("Pagado {0} · Pendiente {1}", amount(operation.settledMinor), ledgerAmount(remainder.max(BigDecimal.ZERO), currency)))
-    if (remainder.signum() < 0) Text(localized("Reembolso de compra pagada: {0} a favor en tarjeta; no aumenta dinero propio.", ledgerAmount(remainder.negate(), currency)))
+    Text(localized("Pagado {0} · Pendiente {1}", amount(operation.settledMinor), compactAmount(remainder.max(BigDecimal.ZERO), currency)))
+    if (remainder.signum() < 0) Text(localized("Reembolso de compra pagada: {0} a favor en tarjeta; no aumenta dinero propio.", compactAmount(remainder.negate(), currency)))
     Text(localized("Origen previsto: ") + (snapshot.accounts.find { it.id == operation.fundingAccountId }?.name ?: localized("Sin confirmar")) + (operation.fundingPurposeId?.let { purpose -> " · " + (snapshot.accounts.flatMap { it.reserves }.find { it.purposeId == purpose }?.name ?: localized("Reserva prevista")) } ?: ""))
    }
    val allocationCurrency = snapshot.accounts.find { it.id == operation.destinationId }?.currency ?: currency
-   operation.creditAllocations.forEach { allocation -> Text(localized("Aplicado a {0}: {1} · ", snapshot.operations.find { it.id == allocation.purchaseId }?.merchant ?: localized("Compra"), ledgerAmount(BigDecimal.valueOf(allocation.minor, 2), allocationCurrency)) + if (allocation.purposeId == null) localized("Sin asignar") else localized("Reserva financiada")) }
+   operation.creditAllocations.forEach { allocation -> Text(localized("Aplicado a {0}: {1} · ", snapshot.operations.find { it.id == allocation.purchaseId }?.merchant ?: localized("Compra"), compactAmount(BigDecimal.valueOf(allocation.minor, 2), allocationCurrency)) + if (allocation.purposeId == null) localized("Sin asignar") else localized("Reserva financiada")) }
    operation.splits.forEach { Text("${categoryLabel(it.category)}: ${amount(it.minor)}", style = MaterialTheme.typography.bodySmall) }
    val feeChild = operation.id.endsWith(":fee")
    if (!operation.voided && !feeChild && operation.type !in listOf("REFUND", "REVERSAL", "ADJUSTMENT", "DEBT_PAYMENT", "DEBT_ADJUSTMENT", "DEBT_REVERSAL")) {

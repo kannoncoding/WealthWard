@@ -8,6 +8,8 @@ import io.github.kannoncoding.wealthward.domain.F07Snapshot
 import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.PlannedOccurrence
 import java.math.BigInteger
+import java.math.BigDecimal
+import io.github.kannoncoding.wealthward.domain.Money
 import java.time.LocalDate
 import io.github.kannoncoding.wealthward.domain.OperationDetail
 import io.github.kannoncoding.wealthward.domain.LedgerCategory
@@ -17,6 +19,25 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalculatorTest {
+    @Test fun currencySpacingAndShortDollarAreIndependentOfPrecision() {
+        val amount = BigDecimal("27")
+        assertEquals("₡\u00a027", ledgerAmount(amount, Currency.CRC))
+        assertEquals("US$\u00a027", ledgerAmount(amount, Currency.USD))
+        assertEquals("$\u00a027", compactAmount(amount, Currency.USD))
+        assertEquals("−$\u00a027", compactAmount(-amount, Currency.USD))
+    }
+
+    @Test fun cardItemsIncludeOnlyUnpaidPrincipalAndReconcileToLedgerDebt() {
+        val due = Due("card:c", "VISA", null, Money(2700, Currency.USD), "c")
+        val purchase = OperationDetail("p", "2026-12-10", "CREDIT_PURCHASE", "c", null, 3000, null,
+            "Internet", "Casa", "", emptyList(), null, false, 200, 3000, settledMinor = 500)
+        val items = cardPendingItems(due, listOf(purchase.copy(id = "old", voided = true), purchase))
+        assertEquals(listOf(BigDecimal("23.00"), BigDecimal("4.00")), items.map { it.amount })
+        val payment = purchase.copy(id = "paid", type = "CREDIT_PAYMENT", destinationId = "c", fullCardPayment = true)
+        assertEquals(BigDecimal("27.00"), cardPendingItems(due, listOf(purchase, payment)).single().amount)
+    }
+
+
     @Test fun rollingWindowAndCategoryRecencyUseDifferentDates() {
         val day = LocalDate.parse("2027-01-03")
         val income = OperationDetail("income", day.toString(), "INCOME", "crc", null, 50000, null,

@@ -102,7 +102,7 @@ internal fun SummaryDetails(
             if (savings.isNotEmpty()) HorizontalDivider(color = palette.divider)
             val monthly = Currency.entries.mapNotNull { currency ->
                 val defined = savings.filter { it.goal.currency == currency }.mapNotNull { it.goal.monthlyMinor }
-                defined.takeIf { it.isNotEmpty() }?.sumOf { BigDecimal.valueOf(it, 2) }?.let { ledgerAmount(it, currency) }
+                defined.takeIf { it.isNotEmpty() }?.sumOf { BigDecimal.valueOf(it, 2) }?.let { compactAmount(it, currency) }
             }
             SummaryRow(localized("Meta de ahorro del mes"), monthly.joinToString(" · ").ifEmpty { localized("Sin definir") })
             if (monthly.isEmpty()) Text(localized("El total ahorrado sigue visible aunque no hayas definido un aporte mensual."),
@@ -126,7 +126,7 @@ internal fun SummaryDetails(
                 val currency = target.targetCurrency
                 val margin = balances.getValue(currency).remaining
                 SummaryAmountRow(localized("Margen actual · {0}", currency), margin, currency)
-                SummaryRow(localized("Meta · {0}", currency), ledgerAmount(goal, currency))
+                SummaryRow(localized("Meta · {0}", currency), compactAmount(goal, currency))
                 HorizontalDivider(color = palette.divider)
                 margin?.subtract(goal)?.let { difference ->
                     SummaryAmountRow(localized(if (difference.signum() >= 0) "Por encima de la meta" else "Por debajo de la meta"),
@@ -162,10 +162,10 @@ internal fun SummaryDetails(
                 val goal = status.goal
                 SummaryDetailCard {
                     Text(goal.name, style = MaterialTheme.typography.titleLarge)
-                    Text(localized("{0} de {1}", ledgerAmount(BigDecimal.valueOf(status.fundedMinor, 2), goal.currency),
-                        ledgerAmount(BigDecimal.valueOf(goal.targetMinor, 2), goal.currency)), style = MaterialTheme.typography.bodyMedium)
+                    Text(localized("{0} de {1}", compactAmount(BigDecimal.valueOf(status.fundedMinor, 2), goal.currency),
+                        compactAmount(BigDecimal.valueOf(goal.targetMinor, 2), goal.currency)), style = MaterialTheme.typography.bodyMedium)
                     Text(listOf(goal.targetDate?.let(::ledgerDate) ?: localized("Sin fecha"),
-                        goal.monthlyMinor?.let { localized("{0} al mes", ledgerAmount(BigDecimal.valueOf(it, 2), goal.currency)) }
+                        goal.monthlyMinor?.let { localized("{0} al mes", compactAmount(BigDecimal.valueOf(it, 2), goal.currency)) }
                             ?: localized("Aporte mensual sin definir")).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                 }
                 SummaryDetailAction(localized("Editar {0}", goal.name)) { open("f07editGoal", goal.id) }
@@ -178,7 +178,7 @@ internal fun SummaryDetails(
                 }
             }
             if (savings.isNotEmpty()) HorizontalDivider(color = palette.divider)
-            SummaryRow(localized("Meta Sobrante"), target?.let { ledgerAmount(BigDecimal.valueOf(it.targetMinor, 2), it.targetCurrency) }
+            SummaryRow(localized("Meta Sobrante"), target?.let { compactAmount(BigDecimal.valueOf(it.targetMinor, 2), it.targetCurrency) }
                 ?: localized("Sin definir"), onClick = { open("summaryTarget", "") })
             SummaryDetailAction(localized("Nueva meta"), filled = true) { open("f07goal", "") }
         }
@@ -218,7 +218,7 @@ private fun SummaryBreakdownItems(items: List<SummaryBreakdownItem>) {
         ) {
             Text(name, Modifier.weight(1f), color = color, style = style, fontStyle = FontStyle.Italic)
             Text(
-                ledgerAmount(-BigDecimal.valueOf(money.minor, 2), money.currency, accountBalance = true),
+                compactAmount(-BigDecimal.valueOf(money.minor, 2), money.currency, accountBalance = true),
                 Modifier.weight(1f), color = color, style = style, fontStyle = FontStyle.Italic,
                 textAlign = TextAlign.End,
             )
@@ -230,7 +230,7 @@ private fun SummaryBreakdownItems(items: List<SummaryBreakdownItem>) {
 internal fun SummaryAmountRow(label: String, amount: BigDecimal?, currency: Currency, onClick: (() -> Unit)? = null) {
     val palette = LocalPalette.current
     val color = palette.balanceColor(amount?.signum() ?: 0)
-    SummaryRow(label, amount?.let { ledgerAmount(it, currency, accountBalance = true) } ?: "—", color, onClick)
+    SummaryRow(label, amount?.let { compactAmount(it, currency, accountBalance = true) } ?: "—", color, onClick)
 }
 
 @Composable

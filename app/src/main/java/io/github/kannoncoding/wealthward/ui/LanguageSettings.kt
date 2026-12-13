@@ -88,7 +88,10 @@ internal enum class AppLanguage(val tag: String, val label: String, val locale: 
 internal fun localized(spanish: String, vararg args: Any?): String =
     AppLanguage.current.format(spanish, *args)
 
-internal fun ledgerAmount(value: BigDecimal, currency: Currency, accountBalance: Boolean = false): String {
+internal fun compactAmount(value: BigDecimal, currency: Currency, accountBalance: Boolean = false) =
+    ledgerAmount(value, currency, accountBalance, shortDollar = true)
+
+internal fun ledgerAmount(value: BigDecimal, currency: Currency, accountBalance: Boolean = false, shortDollar: Boolean = false): String {
     val language = AppLanguage.current
     val symbols = DecimalFormatSymbols.getInstance(language.locale).apply {
         if (language == AppLanguage.SPANISH) groupingSeparator = ' '
@@ -98,8 +101,8 @@ internal fun ledgerAmount(value: BigDecimal, currency: Currency, accountBalance:
         minimumFractionDigits = if ((accountBalance && currency == Currency.USD) || value.stripTrailingZeros().scale() > 0) 2 else 0
     }.format(value.abs())
     val sign = if (value.signum() < 0) "−" else ""
-    val symbol = if (currency == Currency.CRC) "₡" else "US$"
-    return sign + symbol + (if (accountBalance) "\u00a0" else "") + amount
+    val symbol = if (currency == Currency.CRC) "₡" else if (shortDollar) "$" else "US$"
+    return sign + symbol + "\u00a0" + amount
 }
 
 internal fun ledgerDate(value: LocalDate): String {

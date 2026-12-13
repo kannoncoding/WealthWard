@@ -1,6 +1,9 @@
 package io.github.kannoncoding.wealthward.ui
 
 internal val englishCatalog = mapOf(
+    "Tipo de cambio manual · $ 1 = ₡ {0}" to "Manual exchange rate · $ 1 = ₡ {0}",
+    "Saldo pendiente de tarjeta" to "Outstanding card balance",
+    "Otros cargos y saldos pendientes" to "Other outstanding charges and balances",
     "Reembolso" to "Refund",
     "Pago de deuda" to "Debt payment",
     "Ajuste" to "Adjustment",

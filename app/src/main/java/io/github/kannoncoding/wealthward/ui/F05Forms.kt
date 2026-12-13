@@ -142,7 +142,7 @@ private class FxTransferFields(private val fields: Fields, private val origin: C
  }
 
  @Composable fun Show() {
-  fields.input(fields.value("crcPerUsd"), localized("Tipo de cambio manual"), numeric = true, prefix = { Text("\$1 USD = ₡") }) {
+  fields.input(fields.value("crcPerUsd"), localized("Tipo de cambio manual"), numeric = true, prefix = { Text("\$ 1 USD = ₡") }) {
    fields.draft.set("crcPerUsd", it)
   }
   val input = inputCurrency

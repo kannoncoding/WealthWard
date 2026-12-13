@@ -108,7 +108,7 @@ class F05UiTest {
   open("transfer", "a")
   ui.onNodeWithContentDescription("Cuenta de destino").performScrollTo().performClick()
   ui.onNodeWithText("Cuenta USD · USD").performClick()
-  ui.onNodeWithText("\$1 USD = ₡").assertExists()
+  ui.onNodeWithText("\$ 1 USD = ₡").assertExists()
   ui.onNodeWithContentDescription("Comisión en moneda de origen").assertDoesNotExist()
   ui.onNodeWithContentDescription("Fuente de tasa (obligatoria)").assertDoesNotExist()
   ui.onNodeWithContentDescription("Fecha de tasa (si difiere)").assertDoesNotExist()

@@ -55,6 +55,26 @@ internal data class Due(
     val occurrence: PlannedOccurrence? = null,
 )
 
+internal data class PendingItem(val name: String, val date: LocalDate?, val amount: BigDecimal)
+
+internal fun cardPendingItems(due: Due, operations: List<OperationDetail>): List<PendingItem> {
+    val debt = BigDecimal.valueOf(due.amount.minor, 2)
+    val lastPayment = operations.indexOfLast { it.destinationId == due.account && it.fullCardPayment && !it.voided }
+    val items = operations.drop(lastPayment + 1).mapNotNull { op ->
+        if (op.accountId != due.account || op.type != "CREDIT_PURCHASE" || op.voided || op.previouslyDeducted) return@mapNotNull null
+        val pending = purchaseRemainder(op)
+        if (pending.signum() <= 0) null else PendingItem(op.historyTitle(), LocalDate.parse(op.date), pending)
+    }
+    // Unallocated credits can make the actual balance smaller than outstanding purchases.
+    val difference = debt - items.sumOf { it.amount }
+    return when {
+        items.isEmpty() || difference.signum() < 0 ->
+            listOf(PendingItem(localized("Saldo pendiente de tarjeta"), due.date, debt))
+        difference.signum() == 0 -> items
+        else -> items + PendingItem(localized("Otros cargos y saldos pendientes"), null, difference)
+    }
+}
+
 internal fun Due.paymentRoute(): Pair<String, String>? =
     occurrence?.let {
         if (it.templateId.startsWith("term-debt:"))
@@ -224,7 +244,7 @@ internal fun MonthlySummary(
             accountBalances.forEach { (currency, amount) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(localized("Total {0}", currency), style = MaterialTheme.typography.bodyMedium)
-                    Text(ledgerAmount(amount, currency, accountBalance = true), style = MaterialTheme.typography.titleSmall,
+                    Text(compactAmount(amount, currency, accountBalance = true), style = MaterialTheme.typography.titleSmall,
                         color = palette.balanceColor(amount.signum()))
                 }
             }
@@ -280,15 +300,29 @@ internal fun MonthlySummary(
                 dueToday = overdue.isEmpty() && dueToday.isNotEmpty()) { open("summaryPayments", "") }
             SummaryIndicatorRow(localized("Ahorros"), state = savingsMet) { open("summarySavings", "") }
             SummaryIndicatorRow(localized("Meta Sobrante"), target?.let {
-                localized("Meta {0}", ledgerAmount(BigDecimal.valueOf(it.targetMinor, 2), it.targetCurrency))
+                localized("Meta {0}", compactAmount(BigDecimal.valueOf(it.targetMinor, 2), it.targetCurrency))
             } ?: localized("Sin definir"), state = targetMet) { open("summaryTarget", "") }
         }
         GoldClasp()
     }
     if (!firstAccount) {
         val paymentDialog = remember(month) { mutableStateOf(false) }
+        val groups = thisMonth.groupBy { it.account?.takeIf(accounts::containsKey) to it.amount.currency }
         BalanceCard(localized("Restante por pagar"), remainingToPay, ready = projection != null,
-            onClick = if (projection == null) null else ({ paymentDialog.value = true }))
+            onClick = if (projection == null) null else ({ paymentDialog.value = true })) {
+            if (projection != null && groups.isNotEmpty()) {
+                HorizontalDivider(color = palette.cardInk.copy(alpha = .28f))
+                groups.forEach { (key, payments) ->
+                    val (id, currency) = key
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(accounts[id]?.name ?: localized("Sin cuenta asignada"), Modifier.weight(1f),
+                            color = palette.cardInk, style = MaterialTheme.typography.bodySmall)
+                        Text(compactAmount(payments.amount(currency), currency), color = palette.cardInk,
+                            style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+            }
+        }
         if (paymentDialog.value && projection != null) {
             AlertDialog(
                 onDismissRequest = { paymentDialog.value = false },
@@ -297,10 +331,26 @@ internal fun MonthlySummary(
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         if (thisMonth.isEmpty()) Text(localized("Sin pagos pendientes"), color = palette.ink)
-                        thisMonth.groupBy { it.account?.takeIf(accounts::containsKey) }.forEach { (id, payments) ->
-                            val label = accounts[id]?.name ?: localized("Sin cuenta asignada")
-                            payments.map { it.amount.currency }.distinct().sortedBy { it.name }.forEach { currency ->
-                                SummaryAmountRow(label, payments.amount(currency), currency)
+                        groups.entries.forEachIndexed { index, (key, payments) ->
+                            val (id, currency) = key
+                            if (index > 0) HorizontalDivider(color = palette.divider)
+                            SummaryRow(accounts[id]?.name ?: localized("Sin cuenta asignada"),
+                                compactAmount(payments.amount(currency), currency), palette.ink)
+                            payments.sortedBy { it.date }.forEach { due ->
+                                val items = if (due.id == "card:$id") cardPendingItems(due, ledger.operations)
+                                    else listOf(PendingItem(due.name, due.date, due.amount.value()))
+                                items.forEach { item ->
+                                    Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(item.name, color = palette.ink, style = MaterialTheme.typography.bodyMedium)
+                                            item.date?.let { Text(ledgerDate(it), color = palette.muted,
+                                                style = MaterialTheme.typography.bodySmall) }
+                                        }
+                                        Text(compactAmount(item.amount, currency), color = palette.ink,
+                                            style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
                             }
                         }
                         GoldClasp()
@@ -442,7 +492,7 @@ private fun BalanceCard(
                 else -> p.cardPositive
             }
             val size = if (available && index == 0) 30 else 24
-            Text(ledgerAmount(amount, currency, accountBalance = available), color = color, style = MaterialTheme.typography.headlineSmall,
+            Text(compactAmount(amount, currency, accountBalance = available), color = color, style = MaterialTheme.typography.headlineSmall,
                 fontSize = size.sp, lineHeight = (size + 3).sp)
         }
         detail()
@@ -501,7 +551,7 @@ internal fun UpcomingPaymentRow(due: Due, month: String, today: LocalDate, onCli
                     color = if (days > 0) LocalPalette.current.red.text else LocalPalette.current.orange.text)
             }
         }
-        Text(ledgerAmount(BigDecimal.valueOf(due.amount.minor, 2), due.amount.currency), fontWeight = FontWeight.SemiBold)
+        Text(compactAmount(BigDecimal.valueOf(due.amount.minor, 2), due.amount.currency), fontWeight = FontWeight.SemiBold)
     }
 }
 
