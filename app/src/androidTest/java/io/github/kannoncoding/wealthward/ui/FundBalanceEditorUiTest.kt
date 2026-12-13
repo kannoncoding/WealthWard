@@ -18,6 +18,64 @@ class FundBalanceEditorUiTest {
     private var submitted: F05Command.EditFund? = null
     private var cancelled = false
 
+    @Test fun selectValidateDeselectAndConfirmOnlyEditedBalances() {
+        val account = AccountDetail("a", "bank", "Familia", Currency.CRC, "CASH", null,
+            false, 9500000, 5000000, 4500000, 0, listOf(ReserveBalance("a","e","Emergencias",5000000)), null)
+        val other = account.copy(id = "b", name = "Viajes", reservedMinor = 0, reserves = emptyList())
+        val date = java.time.LocalDate.parse("2026-12-13")
+        val bill = PlannedOccurrence("bill", "template", 1, "2026-12", 1, "Alquiler", "Casa", PlanNature.FIXED,
+            Currency.CRC, "2026-12-25", 1500000, null, 0L, 1500000, account.id, null, false, emptyList())
+        var command: F05Command.UpdateBalances? = null
+        ui.setContent {
+            WealthTheme(true, colorTheme = ColorTheme.AURORA_NIGHT) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    BalanceEditor(F05Snapshot(accounts = listOf(account, other)), F06Snapshot(occurrences = listOf(bill)),
+                        date, false) { command = it }
+                }
+            }
+        }
+        val fields = ui.onAllNodesWithText("Nuevo saldo")
+        val labels = ui.onAllNodesWithText("Editar esta cuenta")
+        val review = ui.onNodeWithText("Revisar cambios")
+        fields[0].assertIsNotEnabled()
+        labels[0].performClick()
+        fields[1].assertIsNotEnabled()
+        fields[0].performTextReplacement("40000")
+        ui.onNodeWithText("Emergencias", substring = true).assertExists()
+        review.assertIsNotEnabled()
+        labels[0].performClick()
+        fields[0].assertIsNotEnabled()
+        labels[0].performClick()
+        fields[0].assertTextContains("95000.00")
+        fields[0].performTextReplacement("55000,50")
+        ui.onNodeWithText("Alquiler", substring = true).assertExists()
+        review.performScrollTo().performClick()
+        ui.onNodeWithText("Cancelar").performClick()
+        assertNull(command)
+        review.performScrollTo().performClick()
+        ui.onNodeWithText("Confirmar cambios").performClick()
+        ui.runOnIdle { assertEquals(BalanceUpdate("a", Currency.CRC, "CASH", 9500000, 5500050), command?.rows?.single()) }
+    }
+
+    @Test fun importIsAvailableInConfig() {
+        var route = ""
+        ui.setContent { WealthTheme(false) { ConfigurationMenu { id, _ -> route = id } } }
+        ui.onNodeWithText("Importar cuentas").performClick()
+        ui.runOnIdle { assertEquals("import", route) }
+    }
+
+    @Test fun auroraHasVioletButtonsAndLavenderAccentsInBothModes() {
+        val theme = ColorTheme.AURORA_NIGHT
+        for (dark in listOf(true, false)) {
+            val palette = wealthPalette(dark, theme)
+            assertEquals(theme.swatches[1], palette.selection.background)
+            if (dark) assertEquals(theme.swatches[4], palette.actionOutline)
+            else assertEquals(theme.swatches[1], palette.accent)
+            assertTrue(palette.accent.blue > palette.accent.green)
+            assertEquals(3, palette.backgroundStops.distinct().size)
+        }
+    }
+
     private fun open(billMinor: Long = 4000L, hidden: Boolean = false) {
         val balance = ReserveBalance("actual", "purpose", "Vacaciones", 10000L)
         val actual = AccountDetail("actual", "bank", "Cuenta real", Currency.CRC, "CASH", null,

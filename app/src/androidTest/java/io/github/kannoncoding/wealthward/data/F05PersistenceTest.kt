@@ -17,6 +17,37 @@ class F05PersistenceTest {
  private fun database() = Room.inMemoryDatabaseBuilder(context,WealthDatabase::class.java).build()
  private suspend fun F05Repository.cash(id:String="a",amount:Long=50000000,currency:Currency=Currency.CRC,kind:String="CASH",product:String=id) = execute(F05Command.CreateAccount("create:$id",id,product,"Account $id",currency,kind,amount,"2026-01-01"))
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Invalid command must fail") } catch (_:DomainFailure) {} }
+ @Test fun balanceBatchIsAtomicAuditedAndRestorable(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val r = repo.workspace
+   r.cash("a", 10000)
+   r.cash("b", 5000)
+   r.cash("card", -3000, Currency.USD, "LIABILITY")
+   r.cash("untouched", 7000)
+   r.execute(F05Command.FundReserve("fund", "b", "travel", "Viajes", 4000))
+   val initial = r.snapshot()
+   val a = BalanceUpdate("a", Currency.CRC, "CASH", 10000, 8500)
+   val b = BalanceUpdate("b", Currency.CRC, "CASH", 5000, 4000)
+   val card = BalanceUpdate("card", Currency.USD, "LIABILITY", -3000, -2700)
+   fun batch(vararg rows: BalanceUpdate) = F05Command.UpdateBalances("batch", rows.toList())
+   fails { r.execute(batch(a, b.copy(targetMinor = 3999))) }
+   fails { r.execute(batch(a, a)) }
+   fails { r.execute(batch(a, b.copy(expectedMinor = 5001))) }
+   assertEquals(initial, r.snapshot())
+   r.execute(batch(a,b,card))
+   r.execute(batch(a,b,card))
+   val result = r.snapshot()
+   assertEquals(mapOf("a" to 8500L, "b" to 4000L, "card" to -2700L, "untouched" to 7000L),
+    result.accounts.associate { it.id to it.balanceMinor })
+   assertEquals(4000L, result.accounts.single { it.id == "b" }.reservedMinor)
+   assertEquals(3, result.operations.count { it.type == "ADJUSTMENT" && it.expenseMinor == 0L })
+   assertEquals(3, result.reconciliations.count { it.status == "ADJUSTED" })
+   repo.restoreFixture(repo.exportFixture())
+   assertEquals(result, r.snapshot())
+  } finally { db.close() }
+ }
  @Test fun editingPurposeRechecksCurrentBillsAndChangesOnlyTheSelectedReserve(): Unit = runBlocking {
   val db = database()
   try {

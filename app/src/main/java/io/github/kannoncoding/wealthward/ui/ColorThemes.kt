@@ -102,12 +102,17 @@ internal fun themedPalette(theme: ColorTheme, isDark: Boolean): WealthPalette {
     val lightest = theme.swatches.maxBy { it.luminance() }
     val tone = theme.swatches[if (theme == ColorTheme.WEALTHWARD_GOLD) 3 else 2]
     val stops = theme.stops(isDark, darkest, lightest, tone)
-    val panel = if (isDark) tone.tint(Color.Black, .68f) else tone.tint(Color.White, .91f)
+    val aurora = theme == ColorTheme.AURORA_NIGHT
+    val violet = theme.swatches[1]
+    val panel = if (aurora) {
+        if (isDark) violet.tint(darkest, .65f) else violet.tint(Color.White, .92f)
+    } else if (isDark) tone.tint(Color.Black, .68f) else tone.tint(Color.White, .91f)
     val surfaces = stops + panel
     val darkInk = darkest.tint(Color.Black, .55f)
     val lightInk = lightest.tint(Color.White, .55f)
     val ink = (if (isDark) lightInk else darkInk).readableOn(surfaces, isDark)
-    val accent = tone.readableOn(surfaces, isDark)
+    val accent = if (aurora) theme.swatches[if (isDark) 4 else 1].readableOn(surfaces, isDark)
+        else tone.readableOn(surfaces, isDark)
     val card = if (isDark) tone.tint(Color.White, .70f) else tone.tint(Color.Black, .67f)
     val cardInk = if (isDark) darkest.tint(Color.Black, .50f) else lightest.tint(Color.White, .60f)
     fun status(color: Color): StatusColors {
@@ -120,7 +125,7 @@ internal fun themedPalette(theme: ColorTheme, isDark: Boolean): WealthPalette {
         card = card, cardInk = cardInk.readableOn(listOf(card), !isDark),
         cardPositive = (if (isDark) positiveLight else positiveDark).readableOn(listOf(card), !isDark),
         cardNegative = (if (isDark) negativeLight else negativeDark).readableOn(listOf(card), !isDark),
-        selection = StatusColors(accent, if (isDark) Color.Black else Color.White),
+        selection = if (aurora) StatusColors(violet, Color.White) else StatusColors(accent, if (isDark) Color.Black else Color.White),
         green = status(if (isDark) positiveDark else positiveLight),
         orange = status(if (isDark) Color(0xFFFFDB91) else Color(0xFF754500)),
         red = status(if (isDark) negativeDark else negativeLight),

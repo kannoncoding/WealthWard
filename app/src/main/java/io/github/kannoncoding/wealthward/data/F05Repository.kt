@@ -310,6 +310,7 @@ class F05Repository(private val db: WealthDatabase) {
     record(F05Command.Record(c.requestId,a.id,if(a.kind=="LIABILITY") "CREDIT_PURCHASE" else "EXPENSE",h.getLong("minor"),c.date,h.getString("merchant"),c.category,c.notes,bookedDate=c.bookedDate),state)
     h.put("status","CONFIRMED").put("operationId",c.requestId).put("resolvedDate",c.bookedDate ?: c.date)
    }
+   is F05Command.UpdateBalances -> updateBalances(c, state)
    is F05Command.Reconcile -> reconcile(c,state,c.requestId)
    is F05Command.EditReconciliation -> {
     val previous = removePendingComparison(state, c.reconciliationId)
@@ -758,6 +759,28 @@ class F05Repository(private val db: WealthDatabase) {
   val diff=sub(c.observedMinor,comparable)
   val status=if(!c.holdsKnown && c.balanceType=="AVAILABLE") "PROVISIONAL" else if(diff==0L) "MATCHED" else "DIFFERENCE"
   return obj("id" to c.requestId,"accountId" to a.id,"cutDate" to c.cutDate,"balanceType" to c.balanceType,"observedMinor" to c.observedMinor,"recordedMinor" to comparable,"differenceMinor" to diff,"reviewedIds" to JSONArray(c.reviewedIds),"status" to status,"reason" to "")
+ }
+
+ // The enclosing Room transaction also covers the audit and all account adjustments.
+ private suspend fun updateBalances(command: F05Command.UpdateBalances, state: JSONObject) {
+  if (command.rows.isEmpty() || command.rows.distinctBy { it.accountId }.size != command.rows.size)
+   invalid("Revisá las cuentas seleccionadas.")
+  val accounts = snapshot(state, includeTermDebts = false).accounts.associateBy { it.id }
+  val day = LocalDate.now(BusinessTime.zone).toString()
+  command.rows.forEachIndexed { index, row ->
+   val a = accounts[row.accountId] ?: invalid("Revisá las cuentas seleccionadas.")
+   if (a.archived || a.deleted || a.kind != row.kind || a.currency != row.currency ||
+       a.balanceMinor != row.expectedMinor || a.balanceMinor == row.targetMinor)
+    invalid("La cuenta cambió. Volvé a revisar los saldos.")
+   if (a.protectedShortfall(row.targetMinor).signum() > 0)
+    invalid("Hay fondos apartados o retenidos. Revisá el detalle de la cuenta.")
+   if (row.targetMinor == Long.MIN_VALUE) invalid("Amount exceeds integer minor-unit range")
+   val id = "${command.requestId}:balance:$index"
+   if (state.find("reconciliations", id) != null) invalid("Request key already used for different content")
+   val check = F05Command.Reconcile(id, a.id, day, "BOOKED", row.targetMinor, emptyList(),
+       adjustFromRecordedMinor = row.expectedMinor)
+   reconcile(check, state, id)
+  }
  }
 
  private suspend fun reconcile(c:F05Command.Reconcile,state:JSONObject,requestId:String) {

@@ -11,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = set("""
 app/src/main/java/io/github/kannoncoding/wealthward/ui/FundBalanceEditor.kt
+app/src/main/java/io/github/kannoncoding/wealthward/ui/BalanceEditor.kt
 app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/FundBalanceEditorUiTest.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/DeleteAccountAction.kt
 app/src/main/java/io/github/kannoncoding/wealthward/ui/ExpensePaymentReview.kt

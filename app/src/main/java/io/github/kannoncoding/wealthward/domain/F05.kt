@@ -95,7 +95,16 @@ data class ConfirmedReserveUse(val purposeId: String, val balanceMinor: Long)
 data class F05Snapshot(val accounts: List<AccountDetail> = emptyList(), val operations: List<OperationDetail> = emptyList(), val holds: List<HoldDetail> = emptyList(), val reconciliations: List<ReconciliationDetail> = emptyList(), val audit: List<AuditDetail> = emptyList(), val categories: List<LedgerCategory> = emptyList(), val funds: List<ReserveFund> = emptyList(), val customCategoryOrder: Boolean = false, val savedCategoryOrder: List<String> = emptyList())
 data class ImportRow(val rowId: String, val rawAccount: String, val rawContent: String, val rawNotes: String, val accountId: String?, val confirmedOpeningMinor: Long?, val openingDate: String?, val confirmedReserveMinor: Long? = null, val purposeId: String? = null, val purposeName: String? = null, val confirmed: Boolean = false, val editedContent: String? = null, val editedNotes: String? = null)
 data class ImportIssue(val rowId: String, val message: String)
+data class BalanceUpdate(val accountId: String, val currency: Currency, val kind: String, val expectedMinor: Long, val targetMinor: Long)
+
+internal fun AccountDetail.protectedShortfall(target: Long): BigDecimal {
+ if (kind != "CASH" || (reservedMinor == 0L && heldMinor == 0L)) return BigDecimal.ZERO
+ return (BigDecimal.valueOf(reservedMinor, 2) + BigDecimal.valueOf(heldMinor, 2) -
+     BigDecimal.valueOf(target, 2)).max(BigDecimal.ZERO)
+}
+
 sealed interface F05Command {
+ data class UpdateBalances(override val requestId: String, val rows: List<BalanceUpdate>): F05Command
  val requestId: String
  data class CreateAccount(override val requestId: String, val id: String, val productId: String, val name: String, val currency: Currency, val kind: String, val openingMinor: Long, val openingDate: String, val creditLimitMinor: Long = 0, val cashSubtype: CashAccountSubtype? = null, val customTypeName: String? = null, val hiddenFromSummary: Boolean = false): F05Command
  data class DeleteCategory(override val requestId: String, val categoryId: String): F05Command

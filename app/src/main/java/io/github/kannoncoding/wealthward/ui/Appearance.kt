@@ -83,9 +83,13 @@ internal data class WealthPalette(
     val muted get() = if (isClassic) {
         if (isDark) Color(0xFFC7BBA5) else Color(0xFF655C4E)
     } else lerp(ink, panel, .12f)
-    val onAccent get() = if (!isClassic) selection.text else if (isDark) base else Color.White
+    val onAccent get() = if (colorTheme == ColorTheme.AURORA_NIGHT && isDark) Color.Black else if (!isClassic) selection.text else if (isDark) base else Color.White
     val ornament get() = if (isClassic) Color(0xFFAF8A49) else accent
-    val actionOutline get() = ink.copy(alpha = if (isClassic) .48f else .65f).compositeOver(panel)
+    val actionOutline get() = when {
+        colorTheme == ColorTheme.AURORA_NIGHT && isDark -> colorTheme.swatches[4]
+        colorTheme == ColorTheme.AURORA_NIGHT -> lerp(colorTheme.swatches[1], colorTheme.swatches[4], .45f)
+        else -> ink.copy(alpha = if (isClassic) .48f else .65f).compositeOver(panel)
+    }
     val navigationAccent get() = if (isClassic && !isDark) insetAccent else accent
 }
 
@@ -208,6 +212,7 @@ internal fun Modifier.actionSurface(
     }
     val outline = when {
         !enabled -> palette.actionOutline.copy(alpha = .45f)
+        accent && palette.colorTheme == ColorTheme.AURORA_NIGHT -> palette.colorTheme.swatches[4]
         accent -> palette.selection.background
         selected -> palette.accent
         else -> palette.actionOutline
@@ -301,7 +306,9 @@ internal fun WealthNavigationBar(tabs: List<String>, selected: Int, icons: List<
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val color = if (active) palette.navigationAccent else palette.ink
-                    TabIcon(icons[index], color)
+                    val iconColor = if (active && palette.isDark && palette.colorTheme == ColorTheme.AURORA_NIGHT)
+                        palette.colorTheme.swatches[4] else color
+                    TabIcon(icons[index], iconColor)
                     Text(title, color = color, style = labelStyle, softWrap = false, maxLines = 1, textAlign = TextAlign.Center)
                 }
             }

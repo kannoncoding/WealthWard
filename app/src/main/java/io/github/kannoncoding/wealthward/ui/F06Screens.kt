@@ -118,11 +118,13 @@ private val configSections get() = linkedMapOf(
  "sectionMonthPlan" to localized("Plan del mes"),
  "f06reminders" to localized("Recordatorios"),
  "sectionBackup" to localized("Respaldo y exportar"),
+ "import" to localized("Importar cuentas"),
  "sectionCategories" to localized("Editar categorías"),
  "sectionAppearance" to localized("Más opciones de configuración"),
  ABOUT_CONFIGURATION to localized("Acerca de"),
 )
 internal fun configurationTitle(screen: String) = when (screen) {
+ "sectionBalances" -> localized("Actualizar saldos")
  "sectionLanguage" -> "Idioma / Language"
  "sectionBillsEdit" -> localized("Editar gastos fijos y suscripciones")
  else -> (financeSections[screen] ?: configSections[screen]).orEmpty()

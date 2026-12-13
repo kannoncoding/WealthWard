@@ -857,6 +857,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        )
       } else if (screen == "sectionLanguage") {
        LanguageSettings(context)
+      } else if (screen == "sectionBalances") {
+       if (ready) BalanceEditor(snapshot, plan, currentDay, busy, ::submit)
       } else if (screen == "sectionCategoryOrder") {
        CategoryOrder(snapshot.categories, snapshot.savedCategoryOrder, busy) { ids ->
         submit(F05Command.ReorderCategories(newId(), ids))
@@ -1014,7 +1016,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
         }
        } else {
         Action(localized("Crear cuenta"), accent = true) { open("account") }
-        Action(localized("Importar cuentas")) { open("import") }
+        Action(localized("Actualizar saldos")) { open("sectionBalances") }
         snapshot.accounts.filterNot { it.deleted }.forEachIndexed { index, account ->
          if (index > 0) GoldClasp()
          AccountCard(account, monthlyBills[account.id].orEmpty()) { rememberPage(); accountId = account.id; filter = ""; success = "" }
