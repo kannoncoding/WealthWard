@@ -245,7 +245,11 @@ class F05Repository(private val db: WealthDatabase) {
     }
     record(c,state)
    }
-   is F05Command.EditFund -> state.editReserveFund(c.fundId,c.details,snapshot(state).accounts)
+   is F05Command.EditFund -> {
+    val ledger = snapshot(state)
+    state.editReserveFund(c.fundId, c.details, ledger.accounts)
+    c.balanceEdit?.let { edit -> editPurposeBalance(state, ledger, c.fundId, edit) }
+   }
    is F05Command.ArchiveFund -> state.archiveReserveFund(c.fundId)
    is F05Command.PayFullCard -> payFullCard(c,state)
    is F05Command.Transfer -> transfer(c,state)
@@ -320,6 +324,7 @@ class F05Repository(private val db: WealthDatabase) {
  }
  private fun validateCommitmentBoundary(command: F05Command, state: JSONObject) {
   val purposes=when(command) {
+   is F05Command.EditFund -> listOfNotNull(command.balanceEdit?.let { command.fundId })
    is F05Command.FundReserve -> listOf(command.purposeId)
    is F05Command.Redistribute -> listOf(command.fromPurposeId,command.toPurposeId)
    is F05Command.Transfer -> listOfNotNull(command.purposeId)
@@ -616,6 +621,29 @@ class F05Repository(private val db: WealthDatabase) {
   }
   operation.put("reserveEffects", JSONArray().put(obj("accountId" to accountId, "purposeId" to purpose, "minor" to -amount)))
   operation.put("scheduledSavingGoalId", goal.id)
+ }
+
+ private suspend fun editPurposeBalance(state: JSONObject, ledger: F05Snapshot, id: String, edit: ReserveBalanceEdit) {
+  val purpose = ledger.funds.singleOrNull { it.id == id && it.kind == ReserveFundKind.PURPOSE && !it.archived }
+   ?: invalid("Unknown active fund")
+  val account = ledger.accounts.singleOrNull { it.id == edit.accountId && it.kind == "CASH" && !it.archived && !it.deleted }
+   ?: invalid("Choose an eligible fund account")
+  val current = purpose.balances.singleOrNull { it.accountId == account.id }?.minor
+  if (current == null || current != edit.expectedMinor) invalid("Reserve balance changed. Reopen the fund.")
+  if (edit.amountMinor < 0) invalid("Amount must be positive")
+  val delta = sub(edit.amountMinor, current)
+  if (delta == 0L) return
+  if (delta > 0) {
+   // Room shares the enclosing ledger transaction with the planning snapshot.
+   val month = java.time.YearMonth.now(BusinessTime.zone).toString()
+   val available = availableToReserve(account, F06Repository(db).snapshot(month), month)
+   val increase = BigDecimal.valueOf(delta, 2)
+   if (increase > available) {
+    val shortfall = (increase - available).toPlainString()
+    invalid("Insufficient unassigned money in this account: ${account.currency} $shortfall")
+   }
+  }
+  fund(state, account.id, purpose.purposeId, purpose.name, delta)
  }
 
  private suspend fun fund(state:JSONObject,a:String,p:String,name:String,delta:Long,reallocated:Boolean=false) {
@@ -1001,7 +1029,7 @@ internal fun canonicalLedgerCommand(value: Any?): Any = when(value) {
      "confirmedReserveUses" -> if ((fieldValue as List<*>).isNotEmpty()) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "creditAllocations" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      "hiddenFromSummary" -> if (fieldValue != null && (value is F05Command.EditAccount || fieldValue == true)) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
-     "cashSubtype", "customTypeName", "linkedOccurrenceId", "linkedOccurrenceMinor", "adjustFromRecordedMinor", "exchange", "extraIncomeId" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
+     "cashSubtype", "customTypeName", "linkedOccurrenceId", "linkedOccurrenceMinor", "adjustFromRecordedMinor", "exchange", "extraIncomeId", "balanceEdit" -> if (fieldValue != null) put(field.name, canonicalLedgerCommand(fieldValue)) else Unit
      else -> put(field.name, canonicalLedgerCommand(fieldValue))
     }
    }

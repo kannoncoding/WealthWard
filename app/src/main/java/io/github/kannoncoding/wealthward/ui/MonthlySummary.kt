@@ -211,7 +211,7 @@ internal fun MonthlySummary(
         it.occurrence?.let { item -> item.group.isPersonalGroup() || item.templateId in personalTemplates } == true
     }.sortedWith(compareBy<Due> { it.date == null }.thenBy { it.date }.thenBy { it.name }).take(3)
     if (!firstAccount) {
-        BalanceCard(localized("Saldo total"), currentRemaining, available = true, ready = projection != null,
+        BalanceCard(localized("Saldo Libre"), currentRemaining, available = true, ready = projection != null,
             onClick = { open("summaryBreakdown", "") })
         Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(localized("Saldo en cuentas"), style = MaterialTheme.typography.titleLarge, fontSize = 18.sp)
@@ -404,7 +404,7 @@ private fun BalanceCard(
             fontFamily = if (available) summaryHeadlineFamily else MaterialTheme.typography.bodyMedium.fontFamily,
             fontSize = titleSize.sp,
             lineHeight = titleLineHeight.sp)
-        if (available) Text(localized("Sobrante después de pagos y ahorros") + "  ›", color = p.cardInk.copy(alpha = .82f),
+        if (available) Text(localized("saldo libre después de gastos recurrentes, ahorros y deudas") + "  ›", color = p.cardInk.copy(alpha = .82f),
             fontStyle = FontStyle.Italic, fontSize = 13.sp, style = MaterialTheme.typography.bodySmall)
         if (!ready) Text("—", color = p.cardInk, style = MaterialTheme.typography.headlineSmall)
         else amounts.entries.sortedBy { it.key.name }.forEachIndexed { index, (currency, amount) ->

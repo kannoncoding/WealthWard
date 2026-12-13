@@ -115,6 +115,8 @@
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/ColorThemes.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/AccountMonth.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/CompactActions.kt
+!/app/src/main/java/io/github/kannoncoding/wealthward/ui/FundBalanceEditor.kt
+!/app/src/androidTest/java/io/github/kannoncoding/wealthward/ui/FundBalanceEditorUiTest.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/LanguageSettings.kt
 !/app/src/main/java/io/github/kannoncoding/wealthward/ui/EnglishCatalog.kt
 !/app/src/main/res/drawable-nodpi/cat_launch_art.png

@@ -77,6 +77,8 @@ data class ReserveFund(
  val monthlyMinor: Long? = null,
 )
 
+data class ReserveBalanceEdit(val accountId: String, val expectedMinor: Long, val amountMinor: Long)
+
 data class ReserveFundDetails(
  val name: String,
  val preferredAccountId: String?,
@@ -119,7 +121,7 @@ sealed interface F05Command {
  data class ArchiveAccount(override val requestId: String, val accountId: String, val archived: Boolean = true, val delete: Boolean = false): F05Command
  data class ReorderAccounts(override val requestId: String, val accountIds: List<String>): F05Command
  data class Record(override val requestId: String, val accountId: String, val type: String, val amountMinor: Long, val date: String, val merchant: String, val category: String, val notes: String = "", val splits: List<ExpenseSplit> = emptyList(), val bookedDate: String? = null, val fundingAccountId: String? = null, val fundingPurposeId: String? = null, val previouslyDeducted: Boolean = false, val confirmedReserveUses: List<ConfirmedReserveUse> = emptyList(), val linkedOccurrenceId: String? = null, val linkedOccurrenceMinor: Long? = null, val exchange: ExpenseExchange? = null): F05Command
- data class EditFund(override val requestId: String, val fundId: String, val details: ReserveFundDetails): F05Command
+ data class EditFund(override val requestId: String, val fundId: String, val details: ReserveFundDetails, val balanceEdit: ReserveBalanceEdit? = null): F05Command
  data class ArchiveFund(override val requestId: String, val fundId: String): F05Command
  data class Correct(override val requestId: String, val operationId: String, val replacement: Record, val reason: String): F05Command
  data class CorrectTransfer(

@@ -711,6 +711,8 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       screen == "correctTransfer" -> localized("Corrección auditada")
       screen == "creditPurchaseReceipt" -> localized("Compra registrada")
       screen == "apartMoney" -> localized("Apartar dinero")
+      screen == "editFund" -> if (snapshot.funds.any { it.id == subject && it.kind == ReserveFundKind.PURPOSE })
+       localized("Editar apartado") else localized("Editar fondo")
       screen == "credit" -> localized("Compra a crédito")
       screen == "account" && subject == "credit-origin" -> localized("Crear tarjeta")
       screen == "account" && subject == "summary-first-account" -> localized("Nueva cuenta")

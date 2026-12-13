@@ -1,6 +1,24 @@
 package io.github.kannoncoding.wealthward.ui
 
 internal val englishCatalog = mapOf(
+    "Editar apartado" to "Edit set-aside",
+    "Editar fondo" to "Edit fund",
+    "Nombre del fondo" to "Fund name",
+    "Cuenta asociada" to "Linked account",
+    "Sin cuenta preferida" to "No preferred account",
+    "La cuenta asociada se usa como opción inicial. Para mover saldo reservado, usa Mover reserva." to "The linked account is the default. To transfer reserved money, use Move reserve.",
+    "Cuenta del apartado" to "Account holding the reserve",
+    "Monto actual" to "Current amount",
+    "Nuevo total" to "New total",
+    "Ingresa un monto no negativo con hasta dos decimales." to "Enter zero or a positive amount with up to two decimal places.",
+    "Se liberan" to "Released",
+    "Se necesitan" to "Additional amount needed",
+    "Sin cambios" to "No change",
+    "Faltan" to "Shortfall",
+    "Quedan sin asignar" to "Remaining unassigned",
+    "El monto original se conserva." to "The original amount stays unchanged.",
+    "El saldo bancario se mantiene." to "Your bank balance stays unchanged.",
+    "Faltan {0} en esta cuenta. El monto original se conserva." to "This account is short by {0}. The original amount stays unchanged.",
     "Editar categorías" to "Edit categories",
     "Orden" to "Order",
     "Personalizado" to "Custom",
@@ -409,6 +427,8 @@ internal val englishCatalog = mapOf(
     "Cuota del mes" to "Monthly installment",
     "Saldo pendiente" to "Outstanding balance",
     "Saldo total" to "Total balance",
+    "Saldo Libre" to "Available balance",
+    "saldo libre después de gastos recurrentes, ahorros y deudas" to "available balance after recurring expenses, savings and debts",
     "Reserva actual" to "Current reserve",
     "Meta deseada" to "Savings target",
     "Sin importes para este período." to "No amounts for this period.",
@@ -1683,6 +1703,8 @@ internal val englishCatalog = mapOf(
 )
 
 internal val spanishBackendCatalog = mapOf(
+    "Reserve balance changed. Reopen the fund." to "El monto apartado cambió. Vuelve a abrir el fondo.",
+    "Choose an eligible fund account" to "Elige una cuenta válida para el fondo.",
     "Choose a valid amount to apply to the recurring expense." to "Indica un importe válido para aplicar al gasto recurrente.",
     "The recurring expense changed. Review the amount and try again." to "El gasto recurrente cambió. Revisa el importe e inténtalo de nuevo.",
     "This debt has been removed from active obligations" to "Esta deuda fue eliminada de las obligaciones activas.",

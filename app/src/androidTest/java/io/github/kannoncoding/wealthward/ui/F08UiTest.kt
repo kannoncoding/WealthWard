@@ -111,8 +111,8 @@ class F08UiTest {
     }
    }
   }
-  ui.onNodeWithText("Saldo total").assertIsDisplayed()
-  ui.onNodeWithText("Sobrante después de pagos y ahorros", substring = true).assertIsDisplayed()
+  ui.onNodeWithText("Saldo Libre").assertIsDisplayed()
+  ui.onNodeWithText("saldo libre después de gastos recurrentes, ahorros y deudas  ›").assertIsDisplayed().performClick()
   ui.onAllNodesWithText("₡\u00a0600")[0].assertIsDisplayed()
   ui.onNodeWithText("Saldo en cuentas").assertIsDisplayed()
   ui.onNodeWithText("₡\u00a0800").assertIsDisplayed()
@@ -121,7 +121,7 @@ class F08UiTest {
   upcoming.performScrollTo().performClick()
   ui.onNodeWithText("Factura de prueba").performScrollTo().performClick()
   ui.runOnIdle {
-   assertEquals(listOf("canonicalAccountDetail" to "other", "upcoming" to "", "f06pay" to occurrence.id), destinations)
+   assertEquals(listOf("summaryBreakdown" to "", "canonicalAccountDetail" to "other", "upcoming" to "", "f06pay" to occurrence.id), destinations)
   }
   val orderedRows = listOf("Próximamente", "Pagos al Día", "Ahorros", "Meta Sobrante")
   val rowTops = orderedRows.map { ui.onNodeWithText(it).getUnclippedBoundsInRoot().top }

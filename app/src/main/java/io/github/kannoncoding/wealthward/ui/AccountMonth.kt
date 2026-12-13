@@ -8,32 +8,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import io.github.kannoncoding.wealthward.domain.AccountDetail
 import io.github.kannoncoding.wealthward.domain.F05Snapshot
-import io.github.kannoncoding.wealthward.domain.F06Snapshot
 import io.github.kannoncoding.wealthward.domain.F07Snapshot
 import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.PlannedOccurrence
 import io.github.kannoncoding.wealthward.domain.RecurringTemplate
-import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-
-internal fun monthlyAccountBills(plan: F06Snapshot, month: String): Map<String?, List<PlannedOccurrence>> =
-    plan.occurrences.filter {
-        it.suggestedAccountId != null && it.dueDate.startsWith(month) &&
-            (it.nature == PlanNature.FIXED || it.nature == PlanNature.SUBSCRIPTION)
-    }.sortedBy { it.dueDate }.groupBy { it.suggestedAccountId }
-
-internal fun pendingOutsideReserves(account: AccountDetail, bills: List<PlannedOccurrence>): BigDecimal {
-    val reserves = account.reserves.associate { it.purposeId to it.minor }.toMutableMap()
-    return bills.filter { it.currency == account.currency && it.suggestedAccountId == account.id }
-        .sumOf { bill ->
-            val purpose = bill.purposeId
-            val reserved = if (purpose == null) 0L else reserves[purpose] ?: 0L
-            val covered = minOf(reserved, bill.paymentPendingMinor)
-            if (purpose != null) reserves[purpose] = reserved - covered
-            BigDecimal.valueOf(bill.paymentPendingMinor - covered, 2)
-        }
-}
 
 @Composable
 internal fun AccountMonthlyBills(

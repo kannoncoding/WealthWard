@@ -4,6 +4,29 @@ import java.time.*
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+internal fun monthlyAccountBills(plan: F06Snapshot, month: String): Map<String?, List<PlannedOccurrence>> =
+    plan.occurrences.filter {
+        it.suggestedAccountId != null && it.dueDate.startsWith(month) &&
+            (it.nature == PlanNature.FIXED || it.nature == PlanNature.SUBSCRIPTION)
+    }.sortedBy { it.dueDate }.groupBy { it.suggestedAccountId }
+
+internal fun pendingOutsideReserves(account: AccountDetail, bills: List<PlannedOccurrence>): BigDecimal {
+    val reserves = account.reserves.associate { it.purposeId to it.minor }.toMutableMap()
+    return bills.filter { it.currency == account.currency && it.suggestedAccountId == account.id }
+        .sumOf { bill ->
+            val purpose = bill.purposeId
+            val reserved = if (purpose == null) 0L else reserves[purpose] ?: 0L
+            val covered = minOf(reserved, bill.paymentPendingMinor)
+            if (purpose != null) reserves[purpose] = reserved - covered
+            BigDecimal.valueOf(bill.paymentPendingMinor - covered, 2)
+        }
+}
+
+internal fun availableToReserve(account: AccountDetail, plan: F06Snapshot, month: String): BigDecimal {
+    val bills = monthlyAccountBills(plan, month)[account.id].orEmpty()
+    return BigDecimal.valueOf(account.unassignedMinor, 2) - pendingOutsideReserves(account, bills)
+}
+
 enum class PlanNature { INCOME, FIXED, SUBSCRIPTION, VARIABLE_NEED, FREE, SAVING, DEBT, TARGET }
 enum class Recurrence { MONTHLY, ANNUAL, EVERY_N_MONTHS, TWO_SLOTS }
 data class PlanRow(val id:String, val name:String, val group:String, val nature:PlanNature, val minor:Long, val currency:Currency, val suggestedAccountId:String?=null, val accumulate:Boolean=false)

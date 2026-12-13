@@ -55,6 +55,7 @@ internal enum class AppLanguage(val tag: String, val label: String, val locale: 
         private val placeholder = Regex("\\{(\\d+)\\}")
         private val rateIssue = Regex("Falta tipo de cambio ([A-Z]{3}/[A-Z]{3}) al corte")
         private val backendPrefixes = listOf(
+            "Insufficient unassigned money in this account: " to "Faltan {0} en esta cuenta. El monto original se conserva.",
             "Importe pendiente de confirmar: " to "Importe pendiente de confirmar: {0}",
             "Deuda inicial sin fecha o periodo de financiación: " to "Deuda inicial sin fecha o periodo de financiación: {0}",
             "Caja: falta cuenta, fecha o moneda compatible para " to "Caja: falta cuenta, fecha o moneda compatible para {0}",

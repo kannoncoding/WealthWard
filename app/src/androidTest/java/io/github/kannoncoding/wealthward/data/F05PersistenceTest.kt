@@ -17,6 +17,57 @@ class F05PersistenceTest {
  private fun database() = Room.inMemoryDatabaseBuilder(context,WealthDatabase::class.java).build()
  private suspend fun F05Repository.cash(id:String="a",amount:Long=50000000,currency:Currency=Currency.CRC,kind:String="CASH",product:String=id) = execute(F05Command.CreateAccount("create:$id",id,product,"Account $id",currency,kind,amount,"2026-01-01"))
  private suspend fun fails(block:suspend ()->Unit) { try { block(); fail("Invalid command must fail") } catch (_:DomainFailure) {} }
+ @Test fun editingPurposeRechecksCurrentBillsAndChangesOnlyTheSelectedReserve(): Unit = runBlocking {
+  val db = database()
+  try {
+   val repo = FinanceRepository(db)
+   val ledger = repo.workspace
+   ledger.cash("a", 10_000)
+   ledger.cash("b", 100_000)
+   ledger.execute(F05Command.FundReserve("travel-a", "a", "travel", "Travel", 4_000))
+   ledger.execute(F05Command.FundReserve("travel-b", "b", "travel", "Travel", 500))
+   ledger.execute(F05Command.FundReserve("food-a", "a", "food", "Food", 1_000))
+   fun edit(key: String, expected: Long, target: Long) = F05Command.EditFund(
+    key, "travel", ReserveFundDetails("Trip", "b"), ReserveBalanceEdit("a", expected, target))
+
+   // The draft fit before the subscription was added. Account b cannot cover its shortfall.
+   val draft = edit("increase", 4_000, 7_001)
+   val month = java.time.YearMonth.now(BusinessTime.zone).toString()
+   repo.planning.execute(F06Command.SaveTemplate("new-bill", RecurringTemplate(
+    "app", 1, "App", "Services", PlanNature.SUBSCRIPTION, 2_000, Currency.CRC, month,
+    day = 31, suggestedAccountId = "a")))
+   repo.planning.execute(F06Command.OpenPeriod("open", month))
+   val before = ledger.snapshot()
+   val failure = runCatching { ledger.execute(draft) }.exceptionOrNull()
+   assertEquals("Insufficient unassigned money in this account: CRC 0.01", failure?.message)
+   fails { ledger.execute(edit("negative", 4_000, -1)) }
+   assertEquals(before, ledger.snapshot())
+
+   val exact = edit("increase", 4_000, 7_000)
+   ledger.execute(exact)
+   ledger.execute(exact)
+   val increased = ledger.snapshot()
+   val account = increased.accounts.single { it.id == "a" }
+   assertEquals(7_000L, account.reserves.single { it.purposeId == "travel" }.minor)
+   assertEquals(1_000L, account.reserves.single { it.purposeId == "food" }.minor)
+   assertEquals(0, availableToReserve(account, repo.planning.snapshot(month), month).signum())
+   assertEquals(1, increased.audit.count { it.requestId == "increase" })
+   fails { ledger.execute(edit("stale", 4_000, 2_000)) }
+   assertEquals(increased, ledger.snapshot())
+
+   ledger.execute(edit("reduce", 7_000, 2_000))
+   val reduced = ledger.snapshot()
+   val after = reduced.accounts.single { it.id == "a" }
+   assertEquals(10_000L, after.balanceMinor)
+   assertEquals(5_000L, after.unassignedMinor - account.unassignedMinor)
+   assertEquals(2_000L, after.reserves.single { it.purposeId == "travel" }.minor)
+   assertEquals(500L, reduced.accounts.single { it.id == "b" }.reservedMinor)
+   assertEquals(before.operations, reduced.operations)
+   ledger.execute(edit("release", 2_000, 0))
+   assertEquals(1_000L, ledger.snapshot().accounts.single { it.id == "a" }.reservedMinor)
+  } finally { db.close() }
+ }
+
  @Test fun accountOrderSurvivesRestoreAndLeavesLedgerDataIntact(): Unit = runBlocking {
   val db = database()
   try {

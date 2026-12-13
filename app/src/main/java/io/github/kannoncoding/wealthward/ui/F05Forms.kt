@@ -330,7 +330,7 @@ private fun ConversionCard(label: String, onClick: (() -> Unit)? = null, content
  val primaryAccount = action == "account" && (subject == "summary-first-account" ||
   subject.startsWith("saving-origin:") || subject.startsWith("debt-origin:"))
  val submission = when (action) {
-  "account", "editAccount", "deleteCategory", "editCategory", "rename", "archive", "editFund", "deleteFund" -> AccountFormFields(action, subject, snapshot, f)
+  "account", "editAccount", "deleteCategory", "editCategory", "rename", "archive", "editFund", "deleteFund" -> AccountFormFields(action, subject, snapshot, f, plan)
   "expense", "expenseFund", "income", "credit", "correct" -> RecordFormFields(action, subject, snapshot, f, plan, triedBasicSave)
   "void", "refund", "correctTransfer", "transfer", "withdraw", "fx", "payment", "moveReserve" -> TransferFormFields(action, subject, snapshot, f)
   "apartMoney", "reserve", "release", "redistribute" -> ReserveFormFields(action, subject, snapshot, f)
@@ -430,13 +430,14 @@ private data class F05Submission(
 )
 
 @Composable
-private fun AccountFormFields(action: String, subject: String, snapshot: F05Snapshot, f: Fields): F05Submission {
+private fun AccountFormFields(action: String, subject: String, snapshot: F05Snapshot, f: Fields, plan: F06Snapshot): F05Submission {
  val draft = f.draft
  val active = snapshot.accounts.filter { !it.archived }
  val cash = active.filter { it.kind != "LIABILITY" }
  val selectedAccount = snapshot.accounts.find { it.id == subject }
  val selectedFund = snapshot.funds.find { it.id == subject && !it.archived }
  val firstSummaryAccount = action == "account" && subject == "summary-first-account"
+ var saveEnabled = true
  var command: (() -> F05Command)? = null
  var saveLabel = localized("Guardar")
  when (action) {
@@ -566,6 +567,8 @@ private fun AccountFormFields(action: String, subject: String, snapshot: F05Snap
     cash.filter { fund.currency == null || it.currency == fund.currency }.map { it.id to "${it.name} · ${it.currency}" },
     fund.preferredAccountId.orEmpty())
    Text(localized("La cuenta asociada se usa como opción inicial. Para mover saldo reservado, usa Mover reserva."))
+   val adjustment = if (fund.kind == ReserveFundKind.PURPOSE) FundBalanceEditor(f, fund, cash, plan, preferred) else null
+   saveEnabled = adjustment?.valid != false
    val target = fund.targetMinor?.let(::decimal).orEmpty()
    if (fund.kind != ReserveFundKind.PURPOSE) {
     f.text("group", localized("Grupo visual"), fund.group.orEmpty())
@@ -586,7 +589,7 @@ private fun AccountFormFields(action: String, subject: String, snapshot: F05Snap
      priority = fund.priority?.let { f.value("priority", it.toString()).toIntOrNull() },
      monthlyMinor = if (fund.kind == ReserveFundKind.SAVING && f.value("monthly", monthly).isNotBlank())
       f.amount("monthly", localized("aporte mensual"), monthly, allowZero = true) else null,
-    ))
+    ), adjustment?.edit)
    }
   }
   "deleteFund" -> if (selectedFund != null) {
@@ -601,7 +604,7 @@ private fun AccountFormFields(action: String, subject: String, snapshot: F05Snap
    }
   }
  }
- return F05Submission(command, label = saveLabel)
+ return F05Submission(command, label = saveLabel, enabled = saveEnabled)
 }
 
 @Composable
