@@ -21,6 +21,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -222,11 +228,19 @@ internal fun MonthlySummary(
                         color = palette.balanceColor(amount.signum()))
                 }
             }
-            if (accounts.isNotEmpty()) GoldClasp()
-            accounts.values.forEachIndexed { index, account ->
-                SummaryAmountRow(account.name, BigDecimal.valueOf(account.balanceMinor, 2), account.currency,
-                    onClick = { open("canonicalAccountDetail", account.id) })
-                if (index < accounts.size - 1) HorizontalDivider(color = palette.divider)
+            val expanded = remember(month) { mutableStateOf(false) }
+            if (accounts.isNotEmpty()) {
+                TextButton(onClick = { expanded.value = !expanded.value }, modifier = Modifier.fillMaxWidth()) {
+                    Text(localized(if (expanded.value) "Ocultar desglose" else "Ver desglose"), color = palette.insetAccent)
+                }
+            }
+            if (expanded.value) {
+                GoldClasp()
+                accounts.values.forEachIndexed { index, account ->
+                    SummaryAmountRow(account.name, BigDecimal.valueOf(account.balanceMinor, 2), account.currency,
+                        onClick = { open("canonicalAccountDetail", account.id) })
+                    if (index < accounts.size - 1) HorizontalDivider(color = palette.divider)
+                }
             }
         }
     }
@@ -272,21 +286,35 @@ internal fun MonthlySummary(
         GoldClasp()
     }
     if (!firstAccount) {
-        BalanceCard(localized("Restante por pagar"), remainingToPay, ready = projection != null) {
-            if (thisMonth.isNotEmpty()) {
-                HorizontalDivider(color = palette.cardInk.copy(alpha = .28f))
-                thisMonth.groupBy { it.account?.takeIf(accounts::containsKey) }.forEach { (id, payments) ->
-                    val label = accounts[id]?.name ?: localized("Sin cuenta asignada")
-                    for (currency in payments.map { it.amount.currency }.distinct().sortedBy { it.name }) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(label, modifier = Modifier.weight(1f), color = palette.cardInk,
-                                style = MaterialTheme.typography.bodySmall)
-                            Text(ledgerAmount(payments.amount(currency), currency), color = palette.cardInk,
-                                style = MaterialTheme.typography.titleSmall)
+        val paymentDialog = remember(month) { mutableStateOf(false) }
+        BalanceCard(localized("Restante por pagar"), remainingToPay, ready = projection != null,
+            onClick = if (projection == null) null else ({ paymentDialog.value = true }))
+        if (paymentDialog.value && projection != null) {
+            AlertDialog(
+                onDismissRequest = { paymentDialog.value = false },
+                containerColor = palette.panel,
+                title = { Text(localized("Restante por pagar"), color = palette.ink) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (thisMonth.isEmpty()) Text(localized("Sin pagos pendientes"), color = palette.ink)
+                        thisMonth.groupBy { it.account?.takeIf(accounts::containsKey) }.forEach { (id, payments) ->
+                            val label = accounts[id]?.name ?: localized("Sin cuenta asignada")
+                            payments.map { it.amount.currency }.distinct().sortedBy { it.name }.forEach { currency ->
+                                SummaryAmountRow(label, payments.amount(currency), currency)
+                            }
+                        }
+                        GoldClasp()
+                        remainingToPay.forEach { (currency, amount) ->
+                            SummaryAmountRow(localized("Total {0}", currency), amount, currency)
                         }
                     }
-                }
-            }
+                },
+                confirmButton = {
+                    TextButton(onClick = { paymentDialog.value = false }) {
+                        Text(localized("Cerrar"), color = palette.insetAccent)
+                    }
+                },
+            )
         }
     }
 }

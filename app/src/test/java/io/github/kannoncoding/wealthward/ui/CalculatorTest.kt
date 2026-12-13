@@ -8,11 +8,40 @@ import io.github.kannoncoding.wealthward.domain.F07Snapshot
 import io.github.kannoncoding.wealthward.domain.PlanNature
 import io.github.kannoncoding.wealthward.domain.PlannedOccurrence
 import java.math.BigInteger
+import java.time.LocalDate
+import io.github.kannoncoding.wealthward.domain.OperationDetail
+import io.github.kannoncoding.wealthward.domain.LedgerCategory
+import io.github.kannoncoding.wealthward.domain.categoryId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CalculatorTest {
+    @Test fun rollingWindowAndCategoryRecencyUseDifferentDates() {
+        val day = LocalDate.parse("2027-01-03")
+        val income = OperationDetail("income", day.toString(), "INCOME", "crc", null, 50000, null,
+            "Salary", "Casa", "", emptyList(), null, false, 0, 0)
+        val ledger = F05Snapshot(accounts = listOf(card("crc", Currency.CRC, 0), card("usd", Currency.USD, 0)),
+            categories = listOf("Viajes", "Casa", "Auto", "Alimentos").map { LedgerCategory(categoryId(it), it) },
+            operations = listOf(income, income.copy(id = "future", bookedDate = day.plusDays(1).toString()),
+                income.copy(id = "old", bookedDate = day.minusDays(30).toString()), income.copy(id = "void", voided = true),
+                income.copy(id = "buy", type = "CREDIT_PURCHASE", accountId = "usd", amountMinor = 1299),
+                income.copy(id = "pay", type = "CREDIT_PAYMENT"), income.copy(id = "own", type = "FX_TRANSFER"),
+                income.copy(id = "reverse", type = "REVERSAL"),
+                income.copy(id = "rent", type = "EXPENSE", date = day.minusDays(29).toString(), amountMinor = -10000, category = "Auto")))
+        val lines = recentMovements(ledger, day)
+        assertEquals(listOf("buy", "income", "rent"), lines.map { it.operation.id })
+        val all = lines.map { it.operation.id }.toSet()
+        assertEquals(40000.toBigInteger(), movementTotals(lines, all, Currency.CRC).net)
+        assertEquals((-1299).toBigInteger(), movementTotals(lines, all, Currency.USD).net)
+        assertEquals(BigInteger.ZERO, movementTotals(lines, emptySet(), Currency.CRC).net)
+        assertEquals(10000.toBigInteger(), movementTotals(lines, setOf("rent"), Currency.CRC).outgoing)
+        assertEquals(listOf("Auto", "Casa", "Viajes", "Alimentos"), ledger.recentCategories().map { it.name })
+        assertEquals(listOf("Casa", "Auto", "Viajes", "Alimentos"),
+            ledger.copy(operations = ledger.operations + income.copy(id = "again")).recentCategories().map { it.name })
+    }
+
+
     @Test fun customAmountsUseExactMinorUnitsAndAcceptBothDecimalSeparators() {
         assertEquals(BigInteger.valueOf(1250), otherCalculatorMinor("12,50"))
         assertEquals(BigInteger.valueOf(725), otherCalculatorMinor("7.25"))

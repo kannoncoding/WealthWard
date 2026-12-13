@@ -664,7 +664,7 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     f.text("amount", localized("Monto/Importe"), amountDefault, numeric = true, signed = true,
      required = true, error = amountError.takeIf { triedBasicSave }, prefix = currencyPrefix)
     f.text("merchant", localized("Comercio"), merchantDefault, required = true, error = merchantError.takeIf { triedBasicSave })
-    f.category("category", localized("Categoría"), snapshot.categories, categoryDefault, required = true, error = categoryError.takeIf { triedBasicSave })
+    f.category("category", localized("Categoría"), remember(snapshot) { snapshot.recentCategories() }, categoryDefault, required = true, error = categoryError.takeIf { triedBasicSave })
     f.calendar("date", localized("Fecha"), dateDefault, required = true, error = dateError.takeIf { triedBasicSave })
     Action(localized("Más opciones"), !busy) { draft.set("showExpenseOptions", (!advanced).toString()) }
    }
@@ -679,7 +679,7 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
     f.text("amount", localized("Monto/Importe"), amountDefault, true, signed = true)
     f.calendar("date", localized("Fecha"), dateDefault)
     f.text("merchant", if (type == "INCOME") localized("Origen del ingreso") else localized("Comercio"), merchantDefault)
-    f.category("category", localized("Categoría"), snapshot.categories, categoryDefault)
+    f.category("category", localized("Categoría"), remember(snapshot) { snapshot.recentCategories() }, categoryDefault)
    }
    if (advanced) f.text("notes", localized("Notas (opcional)"), operation?.notes.orEmpty(), lines = 2)
    val editableSplits = operation?.splits.orEmpty().map { split ->
@@ -699,7 +699,7 @@ private fun RecordFormFields(action: String, subject: String, snapshot: F05Snaps
    repeat(count) { index ->
     val initial = editableSplits.getOrNull(index)
     if (advanced) {
-     f.category("splitCategory$index", localized("Categoría del desglose {0}", index + 1), snapshot.categories, initial?.category.orEmpty())
+     f.category("splitCategory$index", localized("Categoría del desglose {0}", index + 1), remember(snapshot) { snapshot.recentCategories() }, initial?.category.orEmpty())
      f.text("splitAmount$index", localized("Monto/Importe del desglose {0}", index + 1), initial?.let { decimal(it.minor) }.orEmpty(), true, signed = true)
     }
     val purpose = if (wholePurpose != null) wholePurpose else if (!alreadyDeducted && type != "CREDIT_PURCHASE")
@@ -908,7 +908,7 @@ private fun TransferFormFields(action: String, subject: String, snapshot: F05Sna
      if (action == "payment") require(paymentAllocations.fold(0L) { total, entry -> Math.addExact(total, entry.minor) } == kotlin.math.abs(amount)) { localized("Las aplicaciones a compras deben sumar exactamente el principal del pago.") }
      F05Command.Transfer(draft.request(), source, destination, amount, kotlin.math.abs(amount), f.date(),
       f.amount("fee", localized("comisión"), "0.00", true), purpose.ifBlank { null },
-      notes = f.value("notes"), creditAllocations = paymentAllocations)
+      notes = f.value("notes"), creditAllocations = paymentAllocations, cashWithdrawal = action == "withdraw")
     }
    }
   }
@@ -1079,7 +1079,7 @@ private fun ReconciliationFormFields(action: String, subject: String, snapshot: 
     else -> hold?.status.orEmpty()
    }
    Text(localized("{0} · {1}\nEstado: {2}", hold?.merchant, hold?.let { decimal(it.minor) }, holdStatus))
-   if (action == "confirmHold") { f.category("category", localized("Categoría del cargo"), snapshot.categories); f.calendar("date", localized("Fecha del cargo"), today()); f.text("notes", localized("Notas (opcional)"), lines = 2) }
+   if (action == "confirmHold") { f.category("category", localized("Categoría del cargo"), remember(snapshot) { snapshot.recentCategories() }); f.calendar("date", localized("Fecha del cargo"), today()); f.text("notes", localized("Notas (opcional)"), lines = 2) }
    val confirmed = f.check("confirmed", if (action == "confirmHold") localized("Verifiqué que el cargo está contabilizado; sustituye la retención") else localized("Verifiqué que la autorización fue liberada sin cargo"))
    command = { require(confirmed) { localized("Confirma el estado real de la retención.") }; if (action == "confirmHold") F05Command.ConfirmHold(draft.request(), subject, f.required("category", localized("categoría")), f.date(), f.value("notes"), null) else F05Command.ReleaseHold(draft.request(), subject) }
   }

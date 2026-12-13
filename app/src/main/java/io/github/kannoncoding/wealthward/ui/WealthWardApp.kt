@@ -620,7 +620,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      WealthTheme(screenDark, colorTheme = colorTheme) {
       CompositionLocalProvider(LocalUiSize provides uiSize) {
        CalculatorScreen(currentMonth, mode, calculatorItems, ready && loadedPlan != null, screenDark, ::back,
-        { open("calculatorSelection", it.name) }, { calculatorDarkOverride = !screenDark })
+        { open("calculatorSelection", it.name) }, { calculatorDarkOverride = !screenDark }, ledger = snapshot)
       }
      }
     } else if (aboutConfiguration) {
@@ -915,7 +915,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        if (historyExists || snapshot.holds.isNotEmpty()) {
         Text(ledgerMonth(month), style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 22.sp))
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-         MovementCategoryFilter(snapshot.categories, movementCategory, Modifier.weight(1f).fillMaxHeight(),
+         MovementCategoryFilter(remember(snapshot) { snapshot.recentCategories() }, movementCategory, Modifier.weight(1f).fillMaxHeight(),
           search = filter, onSearch = { filter = it }) { movementCategory = it }
          val monthAction = if (previousMovementMonth) localized("Ver mes actual") else localized("Ver mes anterior")
          val monthActionFill = when {
@@ -950,7 +950,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
          "accountBills" -> AccountMonthlyBills(monthlyAccountBills(plan, currentMonth)[account.id].orEmpty(), plan.templates, showTitle = false, open = ::open)
          "accountMovements" -> {
           OutlinedTextField(filter, { filter = it }, label = { Text(localized("Filtrar historial de esta cuenta")) }, modifier = Modifier.fillMaxWidth())
-          MovementCategoryFilter(snapshot.categories, accountMovementCategory) { accountMovementCategory = it }
+          MovementCategoryFilter(remember(snapshot) { snapshot.recentCategories() }, accountMovementCategory) { accountMovementCategory = it }
           val history = snapshot.operations.filter { it.accountId == account.id || it.destinationId == account.id }
           val movements = history.filter {
            (it.bookedDate ?: it.date).startsWith(currentMonth) && it.inCategory(accountMovementCategory) &&
@@ -1115,7 +1115,34 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
 private fun OperationDetail.inCategory(id: String) =
  id.isEmpty() || categoryId(category) == id || splits.any { categoryId(it.category) == id }
 
-private fun OperationDetail.historyTitle() =
+internal fun F05Snapshot.recentCategories(): List<LedgerCategory> {
+ // Operations are appended on save. A backdated entry is still the latest use.
+ val rank = mutableMapOf<String, Int>()
+ for (op in operations.asReversed()) {
+  if (op.voided || op.type !in listOf("INCOME", "EXPENSE", "CREDIT_PURCHASE")) continue
+  for (part in op.splits.asReversed()) rank.putIfAbsent(categoryId(part.category), rank.size)
+  if (op.category.isNotBlank()) rank.putIfAbsent(categoryId(op.category), rank.size)
+ }
+ return categories.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+}
+
+internal fun OperationDetail.typeLabel(destination: AccountDetail?) = localized(when (type) {
+ "EXPENSE" -> "Gasto"
+ "INCOME" -> "Ingreso"
+ "CREDIT_PURCHASE" -> "Compra a crédito"
+ "CREDIT_PAYMENT", "FX_CREDIT_PAYMENT" -> "Pago de tarjeta"
+ // Older records only stored the destination. New transfers preserve the action explicitly.
+ "TRANSFER" -> if (cashWithdrawal ?: (destination?.productId?.startsWith("cash") == true ||
+     destination?.name?.contains("efectivo", true) == true || destination?.name?.equals("cash", true) == true)) "Retiro de efectivo" else "Transferencia entre cuentas"
+ "FX_TRANSFER" -> "Conversión de moneda"
+ "REFUND" -> "Reembolso"
+ "DEBT_PAYMENT" -> "Pago de deuda"
+ "REVERSAL", "DEBT_REVERSAL" -> "Anulación"
+ "ADJUSTMENT", "DEBT_ADJUSTMENT" -> "Ajuste"
+ else -> "Movimiento"
+})
+
+internal fun OperationDetail.historyTitle() =
  if (id.startsWith("salary-receipt:")) localized("Ingreso de salario") else merchant.ifBlank { operationLabel(this) }
 
 @Composable private fun MovementEmptyState(historyExists: Boolean, hasFilter: Boolean, clearFilter: () -> Unit) {
@@ -1165,6 +1192,7 @@ private fun OperationDetail.historyTitle() =
  }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun OperationCards(snapshot: F05Snapshot, operations: List<OperationDetail>, open: (String, String) -> Unit, compact: Boolean = false) {
  val categoryNames = snapshot.categories.associate { it.id to it.name }
  fun categoryLabel(value: String) = categoryNames[categoryId(value)] ?: value
@@ -1184,7 +1212,17 @@ private fun OperationDetail.historyTitle() =
    val historyHeader: @Composable (Modifier) -> Unit = { modifier ->
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 0.dp)) {
-     Text(operation.historyTitle(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+      val destination = snapshot.accounts.find { it.id == operation.destinationId }
+      val title = if (operation.merchant.isBlank() && destination != null && account != null)
+       "${account.name} → ${destination.name}" else operation.historyTitle()
+      Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      val palette = LocalPalette.current
+      Text(operation.typeLabel(destination),
+       style = MaterialTheme.typography.bodySmall, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+       color = palette.ink, modifier = Modifier.background(palette.accent.copy(alpha = .16f), RoundedCornerShape(10.dp))
+        .padding(horizontal = 8.dp, vertical = 3.dp))
+     }
      Text(ledgerDate(effectiveDate), color = if (compact) LocalPalette.current.muted else LocalPalette.current.ink,
       style = if (compact) MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 16.sp) else MaterialTheme.typography.bodySmall)
     }

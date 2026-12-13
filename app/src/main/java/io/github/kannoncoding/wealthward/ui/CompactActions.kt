@@ -63,7 +63,6 @@ internal fun MovementActions(open: (String, String) -> Unit) {
         MovementAction(localized("Transferir entre cuentas"), R.drawable.ic_ww_movement_transferir, "transfer"),
         MovementAction(localized("Retirar efectivo"), R.drawable.ic_ww_movement_retirar_efectivo, "withdraw"),
         MovementAction(localized("Conversión de moneda"), R.drawable.ic_ww_movement_conversion_crc_usd, "fx"),
-        MovementAction(localized("Autorizar\nretención").replace('\n', ' '), R.drawable.ic_ww_movement_autorizar_retencion, "hold", localized("Autorizar retención pendiente")),
     )
     val fill = palette.classicColor(if (dark) Color(0xFF242322) else Color(0xFFFAF1E1), palette.panel)
     val textColor = palette.classicColor(if (dark) Color(0xFFF6EDDD) else Color(0xFF151515), palette.ink)

@@ -53,6 +53,9 @@ import java.math.BigInteger
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.time.YearMonth
+import java.time.LocalDate
+import io.github.kannoncoding.wealthward.domain.F05Snapshot
+import io.github.kannoncoding.wealthward.domain.OperationDetail
 import java.time.format.DateTimeFormatter
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,6 +65,7 @@ internal enum class CalculatorMode(val label: String, val detail: String, val gr
     EXPENSES("Calcular Gastos y Apps", "Gastos y suscripciones del mes", CalculatorGroup.EXPENSES),
     DEBTS("Calcular Deudas", "Cuotas, saldos de préstamos y tarjetas", CalculatorGroup.DEBTS),
     SAVINGS("Calcular Ahorros", "Reservas y metas de ahorro", CalculatorGroup.SAVINGS),
+    MOVEMENTS("Calcular movimientos", "Últimos 30 días"),
     OTHER("Calcular «Otros»", "Gastos de una lista personalizada"),
 }
 
@@ -144,6 +148,7 @@ internal fun CalculatorScreen(
     onBack: () -> Unit,
     onMode: (CalculatorMode) -> Unit,
     onToggleAppearance: () -> Unit,
+    ledger: F05Snapshot = F05Snapshot(),
 ) {
     if (mode == CalculatorMode.OTHER) {
         key(month) { OtherCalculatorScreen(isDark, onBack, onToggleAppearance) }
@@ -165,6 +170,7 @@ internal fun CalculatorScreen(
             )
         }
         if (mode == null) CalculatorMenu(month, onMode)
+        else if (mode == CalculatorMode.MOVEMENTS) MovementCalculator(ledger)
         else key(mode, month) {
             CalculatorSelection(mode, items.filter { mode.group == null || it.group == mode.group }, ready, isDark)
         }
@@ -866,5 +872,91 @@ private fun CalculatorCheck(color: Color) {
             lineTo(size.width * .8f, size.height * .3f)
         }
         drawPath(path, color, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+internal data class MovementLine(val operation: OperationDetail, val currency: Currency, val minor: BigInteger) {
+    val day get() = operation.bookedDate ?: operation.date
+}
+
+internal fun recentMovements(ledger: F05Snapshot, end: LocalDate): List<MovementLine> {
+    val period = end.minusDays(29).toString()..end.toString()
+    val accounts = ledger.accounts.associateBy { it.id }
+    return ledger.operations.asReversed().mapNotNull { op ->
+        if (op.voided || (op.bookedDate ?: op.date) !in period) return@mapNotNull null
+        val currency = accounts[op.accountId]?.currency ?: return@mapNotNull null
+        val amount = op.amountMinor.toBigInteger()
+        val signed = when (op.type) {
+            "EXPENSE", "CREDIT_PURCHASE", "DEBT_PAYMENT" -> -amount.abs()
+            "INCOME", "REFUND", "ADJUSTMENT" -> amount
+            // Internal transfers and card settlements move existing funds. Fees have their own expense.
+            else -> return@mapNotNull null
+        }
+        MovementLine(op, currency, signed)
+    }.sortedByDescending { it.day }
+}
+
+internal data class MovementTotals(val incoming: BigInteger, val outgoing: BigInteger) {
+    val net get() = incoming - outgoing
+}
+
+internal fun movementTotals(lines: List<MovementLine>, selected: Set<String>, currency: Currency): MovementTotals {
+    val amounts = lines.filter { it.currency == currency && it.operation.id in selected }.map { it.minor }
+    return MovementTotals(amounts.filter { it.signum() > 0 }.sumOf { it },
+        -amounts.filter { it.signum() < 0 }.sumOf { it })
+}
+
+@Composable
+private fun MovementCalculator(ledger: F05Snapshot) {
+    val end = LocalDate.parse(today())
+    val lines = remember(ledger, end) { recentMovements(ledger, end) }
+    val accounts = remember(ledger) { ledger.accounts.associateBy { it.id } }
+    var selected by remember(end) { mutableStateOf(emptySet<String>()) }
+    val palette = LocalPalette.current
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CalculatorText(ledgerDate(end.minusDays(29)) + " – " + ledgerDate(end), 14, palette.ink)
+        Column(Modifier.fillMaxWidth().calculatorPanel(14, palette.card).padding(12.dp)) {
+            for (currency in Currency.entries) {
+                val totals = movementTotals(lines, selected, currency)
+                if (currency == Currency.USD) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = palette.cardInk.copy(alpha = .3f))
+                for ((label, amount) in listOf("Entradas" to totals.incoming, "Salidas" to totals.outgoing, "Neto" to totals.net)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        CalculatorText(localized(label), 14, palette.cardInk, Modifier.weight(1f))
+                        CalculatorText(ledgerAmount(BigDecimal(amount, 2), currency, true), 15, palette.cardInk,
+                            weight = if (label == "Neto") FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                CalculatorAction(localized("Seleccionar todo"), { selected = lines.map { it.operation.id }.toSet() }, enabled = lines.isNotEmpty())
+            }
+            Box(Modifier.weight(1f)) {
+                CalculatorAction(localized("Limpiar selección"), { selected = emptySet() }, enabled = selected.isNotEmpty())
+            }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                CalculatorText(localized(if (lines.isEmpty()) "Sin movimientos en los últimos 30 días"
+                    else "Las transferencias propias y los pagos de tarjeta no afectan el neto."), 13, calculatorMuted())
+            }
+            items(lines, key = { it.operation.id }) { line ->
+                val op = line.operation
+                val checked = op.id in selected
+                Row(Modifier.fillMaxWidth().calculatorPanel(12, palette.panel, if (checked) palette.accent else palette.divider)
+                    .toggleable(checked, role = Role.Checkbox) { selected = if (it) selected + op.id else selected - op.id }
+                    .padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    androidx.compose.material3.Checkbox(checked, onCheckedChange = null)
+                    Column(Modifier.weight(1f)) {
+                        CalculatorText(op.merchant.ifBlank { op.typeLabel(accounts[op.destinationId]) }, 15, palette.ink)
+                        CalculatorText(ledgerDate(line.day) + " · " + accounts.getValue(op.accountId).name, 12, calculatorMuted())
+                    }
+                    CalculatorText(ledgerAmount(BigDecimal(line.minor, 2), line.currency, true), 14,
+                        palette.balanceColor(line.minor.signum()), weight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }

@@ -452,8 +452,10 @@ class F05PersistenceTest {
  @Test fun oracleT03OwnTransferWithdrawalConservesEachCurrencyAndCountsNoPurchase() = runBlocking {
   val db=database(); val r=FinanceRepository(db).workspace
   r.cash();r.cash("b",0);r.cash("cash",0)
-  r.execute(F05Command.Transfer("transfer","a","b",5000000,5000000,day))
-  r.execute(F05Command.Transfer("withdraw","a","cash",1000000,1000000,day))
+  r.execute(F05Command.Transfer("transfer","a","b",5000000,5000000,day,cashWithdrawal=false))
+  r.execute(F05Command.Transfer("withdraw","a","cash",1000000,1000000,day,cashWithdrawal=true))
+  assertEquals(true,r.snapshot().operations.single { it.id=="withdraw" }.cashWithdrawal)
+  assertEquals(false,r.snapshot().operations.single { it.id=="transfer" }.cashWithdrawal)
   assertEquals(50000000,r.snapshot().accounts.sumOf { it.balanceMinor })
   assertEquals(0,db.ledger().transactions().sumOf { it.expenseMinor })
   assertEquals(1000000,r.snapshot().accounts.first { it.id=="cash" }.balanceMinor)

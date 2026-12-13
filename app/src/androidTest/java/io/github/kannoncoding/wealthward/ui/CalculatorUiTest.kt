@@ -26,12 +26,32 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kannoncoding.wealthward.domain.Currency
 import java.io.DataInputStream
+import io.github.kannoncoding.wealthward.domain.AccountDetail
+import io.github.kannoncoding.wealthward.domain.OperationDetail
+import io.github.kannoncoding.wealthward.domain.F05Snapshot
 import org.junit.Assert.assertArrayEquals
 import org.junit.Rule
 import org.junit.Test
 
 class CalculatorUiTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun movementSelectionUpdatesTotals() {
+        val account = AccountDetail("a","bank","Cuenta",Currency.CRC,"CASH",null,false,0,0,0,0,emptyList(),null)
+        val op = OperationDetail("1", today(), "INCOME", "a", null, 5200, null,
+            "Dayana", "Extra", "", emptyList(), null, false, 0, 0)
+        val ledger = F05Snapshot(listOf(account), listOf(op, op.copy(id = "2", merchant = "Cena", type = "EXPENSE", amountMinor = 200)))
+        ui.setContent {
+            WealthTheme(true) {
+                CalculatorScreen(today().take(7), CalculatorMode.MOVEMENTS, emptyList(), true, true, {}, {}, {}, ledger)
+            }
+        }
+        ui.onNodeWithText("Dayana").performClick().assertIsOn()
+        ui.onNodeWithText("Seleccionar todo").performClick()
+        ui.onNodeWithText("₡\u00a050").assertIsDisplayed()
+        ui.onNodeWithText("Limpiar selección").performClick()
+        ui.onNodeWithText("Dayana").assertIsOff()
+    }
 
     @Test fun otherListCanBeSavedEditedReopenedAndDeleted() {
         show(CalculatorMode.OTHER, dark = false)

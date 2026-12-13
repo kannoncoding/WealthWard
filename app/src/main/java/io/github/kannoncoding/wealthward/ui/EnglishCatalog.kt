@@ -1,6 +1,18 @@
 package io.github.kannoncoding.wealthward.ui
 
 internal val englishCatalog = mapOf(
+    "Reembolso" to "Refund",
+    "Pago de deuda" to "Debt payment",
+    "Ajuste" to "Adjustment",
+    "Las transferencias propias y los pagos de tarjeta no afectan el neto." to "Own transfers and card payments do not affect the net.",
+    "Sin movimientos en los últimos 30 días" to "No transactions in the last 30 days",
+    "Neto" to "Net",
+    "Salidas" to "Outflows",
+    "Entradas" to "Inflows",
+    "Últimos 30 días" to "Last 30 days",
+    "Calcular movimientos" to "Calculate transactions",
+    "Ocultar desglose" to "Hide breakdown",
+    "Ver desglose" to "Show breakdown",
     "Editar apartado" to "Edit set-aside",
     "Editar fondo" to "Edit fund",
     "Nombre del fondo" to "Fund name",
