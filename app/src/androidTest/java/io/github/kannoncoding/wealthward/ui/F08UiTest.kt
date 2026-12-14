@@ -99,6 +99,25 @@ class F08UiTest {
   }
  }
 
+ @Test fun debtScheduleFeedsBothSummaryTotalsOnce() {
+  val ledger = F05Snapshot(accounts = listOf(
+   AccountDetail("bills","bills","Facturas",crc,"CASH",null,false,80000,0,80000,0,emptyList(),null)))
+  val row = occurrence.copy(id = "term-debt:loan:2026-10:0", templateId = "term-debt:loan",
+   nature = PlanNature.DEBT, name = "Cuota pendiente", pendingMinor = 10000, paymentPendingMinor = 10000)
+  ui.setContent {
+   MaterialTheme {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+     MonthlySummary("2026-10", due, ledger, F06Snapshot(occurrences = listOf(occurrence)),
+      F07Snapshot(installments = listOf(row)), project(input)) { _, _ -> }
+    }
+   }
+  }
+  ui.onAllNodesWithText("₡\u00a0500")[0].assertIsDisplayed()
+  ui.onNodeWithText("Restante por pagar").performScrollTo().performClick()
+  ui.onAllNodesWithText("₡\u00a0300")[0].assertExists()
+  ui.onAllNodesWithText("Cuota pendiente")[0].assertExists()
+ }
+
  @Test fun summaryShowsCurrentMoneyWithoutIncludingFutureIncome() {
   val destinations = mutableListOf<Pair<String, String>>()
   val ledger = F05Snapshot(accounts = listOf(

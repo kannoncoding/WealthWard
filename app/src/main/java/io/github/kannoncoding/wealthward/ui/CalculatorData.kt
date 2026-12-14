@@ -66,9 +66,16 @@ internal fun calculatorItems(
     val installments = commitments.installments.filter { it.nominalMonth == month }.associateBy { it.templateId }
     commitments.debts.forEach { status ->
         val debt = status.debt
-        val installment = installments[debtAccount(debt.id)]?.paymentTotalMinor ?: 0L
+        val row = installments[debtAccount(debt.id)]
+        val installment = row?.paymentTotalMinor ?: 0L
         val installmentAmount = CalculatorAmount("Cuota del mes", installment)
         val balanceAmount = CalculatorAmount("Saldo pendiente", status.principalMinor)
+        if (row?.grossInstallmentMinor != null) {
+            add(CalculatorItem("debt:${debt.id}", CalculatorGroup.DEBTS, debt.name, "Deuda", debt.currency,
+                installmentAmount, balanceAmount.ownShare(debt.contributionBps),
+                CalculatorAmount("Cuota del mes", row.grossInstallmentMinor), balanceAmount))
+            return@forEach
+        }
         val share = status.calculatorShareBasisPoints
         add(CalculatorItem("debt:${debt.id}", CalculatorGroup.DEBTS, debt.name, "Deuda", debt.currency,
             installmentAmount.ownShare(share), balanceAmount.ownShare(share),

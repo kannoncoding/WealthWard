@@ -49,7 +49,7 @@ internal fun JSONObject.debt() = Debt(
     if (has("intervalMonths")) int("intervalMonths") else 1,
     f07Text("maturityDate"), optBoolean("estimateTermFromBalance"),
     optBoolean("estimatedOpeningPrincipal"), f07OptionalLong("installmentChargesMinor"),
-    optionalInt("ownShareBasisPoints"),
+    optionalInt("ownShareBasisPoints"), optionalInt("contributionBps"), f07OptionalLong("fixedContributionMinor"), optionalInt("collectionDay"),
 )
 internal fun JSONObject.debtMaturityEdits(): List<JSONObject> =
     if (has("debtMaturityEdits")) f07Rows("debtMaturityEdits") else emptyList()

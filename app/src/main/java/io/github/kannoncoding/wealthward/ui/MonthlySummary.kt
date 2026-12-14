@@ -104,11 +104,13 @@ internal fun MonthlySummary(
     val accounts = ledger.accounts.filter { !it.archived && !it.hiddenFromSummary }.associateBy { it.id }
     val cash = accounts.values.filter { it.kind == "CASH" }
     val end = YearMonth.parse(month).atEndOfMonth()
-    val occurrences = plan.occurrences.filter { it.nature != PlanNature.INCOME && it.paymentPendingMinor > 0 }
+    // Prefer the debt schedule, including paid rows, over overlapping planning/projection copies.
+    val scheduled = (commitments.installments + plan.occurrences).distinctBy { it.id }
+    val occurrences = scheduled.filter { it.nature != PlanNature.INCOME && it.paymentPendingMinor > 0 }
     val pending = occurrences.map {
         Due(it.id, it.name, LocalDate.parse(it.dueDate), Money(it.paymentPendingMinor, it.currency), it.suggestedAccountId, it)
     }
-    val ids = plan.occurrences.map { it.id }.toSet()
+    val ids = scheduled.map { it.id }.toSet()
     val lines = projection?.input?.lines.orEmpty()
     val other = lines.filter {
         it.component == ProjectionComponent.OBLIGATION && it.id !in ids && it.amount != null
@@ -239,6 +241,10 @@ internal fun MonthlySummary(
     if (!firstAccount) {
         BalanceCard(localized("Saldo Libre"), currentRemaining, available = true, ready = projection != null,
             onClick = { open("summaryBreakdown", "") })
+        commitments.debts.filter { it.principalMinor > 0 && it.projectedRemainingMonths == 0 }.forEach {
+            Text(localized("{0} tiene saldo sin cuotas pendientes. Revisá el calendario de la deuda.", it.debt.name),
+                color = MaterialTheme.colorScheme.error)
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(localized("Saldo en cuentas"), style = MaterialTheme.typography.titleLarge, fontSize = 18.sp)
             accountBalances.forEach { (currency, amount) ->

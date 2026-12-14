@@ -35,7 +35,19 @@ data class Debt(
     val estimatedOpeningPrincipal: Boolean = false,
     val installmentChargesMinor: Long? = null,
     val ownShareBasisPoints: Int? = null,
-)
+    val contributionBps: Int? = null,
+    val fixedContributionMinor: Long? = null,
+    val collectionDay: Int? = null,
+) {
+    val sharedPayment get() = contributionBps != null || fixedContributionMinor != null
+
+    fun contribution(total: Long): Long {
+        fixedContributionMinor?.let { return minOf(total, it) }
+        val bps = contributionBps ?: return total
+        return java.math.BigDecimal.valueOf(total).multiply(java.math.BigDecimal.valueOf(bps.toLong(), 4))
+            .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+    }
+}
 
 data class DebtPayment(
     val id: String,

@@ -90,10 +90,15 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   var commitmentPlan by remember { mutableStateOf(F07Snapshot()) }
   var commitmentError by remember { mutableStateOf("") }
   val reminders = remember(context) { io.github.kannoncoding.wealthward.notifications.LocalReminders(context) }
-  LaunchedEffect(planningEvent, planningMonth, snapshot) { runCatching { planning.snapshot(planningMonth) }.onSuccess { loadedPlan = it } }
-  LaunchedEffect(commitmentEvent, planningMonth, snapshot) {
+  var summaryLoaded by remember(planningMonth) { mutableStateOf(false) }
+  LaunchedEffect(planningEvent, commitmentEvent, planningMonth, snapshot) {
+   summaryLoaded = false
    try {
-    commitmentPlan = commitments.snapshot(planningMonth)
+    val nextPlan = planning.snapshot(planningMonth)
+    val nextCommitments = commitments.snapshot(planningMonth)
+    loadedPlan = nextPlan
+    commitmentPlan = nextCommitments
+    summaryLoaded = true
     commitmentError = ""
    } catch (e: kotlinx.coroutines.CancellationException) {
     throw e
@@ -550,8 +555,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
     try {
      commitments.execute(command)
      drafts.clear()
-     if (command is F07Command.ArchiveDebt) {
+     summaryLoaded = false
+     try {
+      loadedPlan = planning.snapshot(currentMonth)
       commitmentPlan = commitments.snapshot(currentMonth)
+      commitmentError = ""
+      summaryLoaded = true
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (_: Exception) {
+      commitmentError = localized("No se pudieron cargar las deudas, metas y proyectos.")
+     }
+     if (command is F07Command.ArchiveDebt) {
       previousPage()
       previousPage()
       open("debtArchiveDetail", command.debtId)
@@ -897,6 +912,10 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       }
       else F05Form(screen, subject, snapshot, drafts, busy, onError = { failure = it }, onSubmit = ::submit, onCancel = { back() }, preview = { rows -> repository.previewImport(rows) }, plan = plan, onCreateCard = { open("account", "credit-origin") }, reconciliationPreview = repository::previewReconciliation, onLinkPayment = ::submitPlan)
      } else when {
+      (summaryHome || screen in summaryDetailScreens) && !summaryLoaded -> {
+       if (commitmentError.isNotEmpty()) Text(commitmentError, color = MaterialTheme.colorScheme.error)
+       else LinearProgressIndicator(Modifier.fillMaxWidth())
+      }
       screen in summaryDetailScreens -> MonthlySummary(currentMonth, currentDay, snapshot, plan, commitmentPlan,
        projection.result, detail = screen, drafts = drafts, busy = busy,
        submitPlan = ::submitPlan, onError = { failure = it }, back = ::back, open = ::open)

@@ -24,6 +24,7 @@ internal fun f07Title(action: String) = when (action) {
  "f07debt" -> localized("Crear deuda")
  "f07maturity" -> localized("Editar vencimiento")
  "f07editLoan" -> localized("Editar préstamo")
+ "f07terms" -> localized("Cuota y día de cobro")
  "f07debtShare" -> localized("Editar aporte en calculadora")
  "f07verify" -> localized("Verificar saldo del acreedor")
  "f07installment" -> localized("Pagar cuota")
@@ -85,6 +86,7 @@ internal fun f07Title(action: String) = when (action) {
   "f07debt", "f07maturity", "f07verify", "f07installment", "f07extra" -> DebtFields(action, subject, plan, cash, f)
   "f07editLoan" -> plan.debts.find { it.debt.id == subject && it.debt.kind == DebtKind.PERSONAL_LOAN }
    ?.let { EditLoanFields(it, ledger.accounts.filter { account -> account.kind == "CASH" }, f) }
+  "f07terms" -> plan.debts.find { it.debt.id == subject }?.let { PaymentTerms(it.debt, f) }
   "f07debtShare" -> plan.debts.find { it.debt.id == subject }?.let { DebtCalculatorShareFields(it, f) }
   "f07contribute", "f07withdraw", "f07reallocate", "f07transfer", "f07external" -> SavingFields(action, subject, month, plan, cash, ledger.funds, f, createSavingsAccount)
   "f07project", "f07item", "f07projectlink", "f07projectpay" -> ProjectFields(action, subject, plan, ledger, cash, f)
@@ -137,6 +139,54 @@ private fun MissingDebtAccount(
  }
  Action(localized("Crear cuenta en {0}", currency), enabled = !busy, accent = true, onClick = create)
  Action(localized("Cancelar"), enabled = !busy, onClick = cancel)
+}
+
+@Composable private fun PaymentTerms(debt: Debt, f: Fields): () -> F07Command {
+ Text(debt.name)
+ f.text("installment", localized("Cuota total"), BigDecimal.valueOf(debt.installmentMinor, 2).toPlainString(), numeric = true)
+ val applyTerms = SharedTerms(f, debt.currency, debt)
+ return { F07Command.EditLoan(f.draft.request(), applyTerms(debt.copy(
+  installmentMinor = f.amount("installment", localized("cuota"), BigDecimal.valueOf(debt.installmentMinor, 2).toPlainString())
+ ))) }
+}
+
+@Composable private fun SharedTerms(f: Fields, currency: Currency, debt: Debt? = null): (Debt) -> Debt {
+ val day = debt?.let { it.collectionDay ?: LocalDate.parse(it.firstDueDate).dayOfMonth }.toString()
+ if (debt != null) f.text("collectionDay", localized("Día de cobro (1 a 31)"), day, numeric = true)
+ val shared = f.check("sharedDebt", localized("Deuda compartida"), debt?.sharedPayment == true)
+ val fixed = shared && f.choice("shareMode", localized("Mi aporte por cuota"),
+  listOf("percent" to localized("Porcentaje"), "fixed" to localized("Monto fijo")),
+  if (debt?.fixedContributionMinor != null) "fixed" else "percent") == "fixed"
+ val amount = debt?.fixedContributionMinor?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()
+ val percent = debt?.contributionBps?.let { BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString() }.orEmpty()
+ if (fixed) f.text("shareFixed", localized("Mi aporte"), amount, numeric = true)
+ else if (shared) f.text("sharePercent", localized("Mi aporte (%)"), percent, numeric = true)
+ fun parts(total: Long): Pair<Int?, Long?> {
+  if (!shared) return null to null
+  if (fixed) {
+   val own = f.amount("shareFixed", localized("Mi aporte"), amount)
+   require(own <= total) { localized("El aporte no puede superar la cuota total.") }
+   return null to own
+  }
+  val bps = runCatching { BigDecimal(f.value("sharePercent", percent).trim().replace(',', '.')).movePointRight(2).intValueExact() }.getOrNull()
+  require(bps != null && bps in 1..10000) { localized("Ingresá un porcentaje de 0,01 a 100.") }
+  return bps to null
+ }
+ if (shared) {
+  val preview = runCatching {
+   val total = f.amount("installment", localized("cuota"), debt?.let { BigDecimal.valueOf(it.installmentMinor, 2).toPlainString() }.orEmpty())
+   val (bps, own) = parts(total)
+   own ?: BigDecimal.valueOf(total).multiply(BigDecimal.valueOf(checkNotNull(bps).toLong(), 4)).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+  }.getOrNull()
+  if (preview != null) Text(localized("Mi aporte por cuota") + " · " + money(preview, currency))
+ }
+ return { item ->
+  val (bps, own) = parts(item.installmentMinor)
+  val selected = if (debt == null) null else f.value("collectionDay", day).toIntOrNull()?.takeIf { it in 1..31 }
+   ?: throw IllegalArgumentException(localized("Día de cobro (1 a 31)"))
+  item.copy(contributionBps = bps, fixedContributionMinor = own,
+   collectionDay = if (selected?.toString() == day) debt?.collectionDay else selected)
+ }
 }
 
 private const val debtShareField = "ownSharePercent"
@@ -211,6 +261,7 @@ private fun Fields.debtShare(basisPoints: Int? = null): Int? {
  if (endMode == "COUNT") f.text("months", localized("Cantidad de cuotas"), count, numeric = true)
  if (endMode == "DATE") f.calendar("endDate", localized("Fecha de fin"), debt.maturityDate.orEmpty())
  debtEstimateExplanation(endMode, amortization)?.let { Text(it) }
+ val applyTerms = SharedTerms(f, debt.currency, debt)
  val policy = f.choice("policy", localized("Condiciones para abonos extras"),
   ExtraPaymentPolicy.entries.map { it.name to extraPolicyName(it) }, debt.extraPaymentPolicy.name)
  val account = f.choice("account", localized("Cuenta de pago sugerida"),
@@ -269,7 +320,7 @@ private fun Fields.debtShare(basisPoints: Int? = null): Int? {
    amortization = amortization,
    intervalMonths = interval,
   )
-  F07Command.EditLoan(f.draft.request(), updated)
+  F07Command.EditLoan(f.draft.request(), applyTerms(updated))
  }
 }
 
@@ -309,6 +360,7 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
    if (endMode == "COUNT") f.text("months", localized("Cantidad"), numeric = true)
    if (endMode == "DATE") f.calendar("endDate", localized("Fecha de fin"))
   })
+  val applyTerms = SharedTerms(f, currency)
   val basisDate = runCatching { LocalDate.parse(f.date("due")) }.getOrNull()
   val previewCount = when (endMode) {
    "COUNT" -> f.value("months").trim().toLongOrNull()
@@ -334,7 +386,6 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
   if (advanced) {
    f.choice("kind", localized("Tipo financiero"), kinds)
    f.text("group", localized("Grupo visual"), "Deudas")
-   DebtShareField(f)
    f.calendar("openingDate", localized("Fecha de apertura"), today())
    if (mortgage) f.text("installmentCharges", localized("Cargos incluidos en cada cuota (opcional)"), numeric = true)
   }
@@ -396,11 +447,11 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
     throw IllegalArgumentException(localized("El saldo estimado excede el importe admitido. Revisa la cuota y la fecha de fin."))
    }
    require(opening > 0) { localized("El saldo estimado debe ser positivo. Revisa la cuota, la tasa y los cargos.") }
-   F07Command.CreateDebt(id, Debt(id, f.required("name", localized("nombre")), f.required("group", localized("grupo visual"), "Deudas"), currency, DebtKind.valueOf(kind),
+   F07Command.CreateDebt(id, applyTerms(Debt(id, f.required("name", localized("nombre")), f.required("group", localized("grupo visual"), "Deudas"), currency, DebtKind.valueOf(kind),
     opening, f.date("openingDate"), due.toString(), payment,
     count, rate?.toPlainString(),
     finalPayment, ExtraPaymentPolicy.valueOf(policy), account.ifBlank { null },
-    amortization, interval, maturity, endMode == "BALANCE", enteredOpening == null, charges, f.debtShare()))
+    amortization, interval, maturity, endMode == "BALANCE", enteredOpening == null, charges)))
   }
  }
  val installmentMonth = subject.substringBefore("/").takeIf { action == "f07installment" }
@@ -442,14 +493,16 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
  }.getOrNull()
  val difference = if (expected != null && actual != null && actual > 0) expected - actual else null
  if (expected != null && actual != null && actual > 0) Text(localized("Monto pagado {0}", money(actual, debt.currency)))
- val shortfall = if (difference != null && difference > 0) {
+ val resolution = if (difference != null && difference > 0) {
   Text(localized("Diferencia {0}", money(difference, debt.currency)))
   f.choice("shortfall", localized("¿Cómo manejar la diferencia?"), listOf(
    "" to localized("Elige una opción"),
+   "OPEN" to localized("Dejar pendiente en esta cuota"),
    InstallmentShortfall.CARRY_FORWARD.name to localized("Trasladar a próxima cuota"),
    InstallmentShortfall.KEEP_IN_DEBT.name to localized("Mantener en saldo total de deuda"),
-  )).takeIf { it.isNotEmpty() }?.let(InstallmentShortfall::valueOf)
+  )).takeIf { it.isNotEmpty() }
  } else null
+ val shortfall = resolution?.takeUnless { it == "OPEN" }?.let(InstallmentShortfall::valueOf)
  val appliesExtraPolicy = installmentMonth == null || (difference != null && difference < 0)
  if (installmentMonth != null && difference != null && difference < 0) {
   Text(localized("Excedente {0} · {1}", money(-difference, debt.currency), extraPolicyName(debt.extraPaymentPolicy)))
@@ -461,14 +514,14 @@ private fun DebtFieldRow(first: @Composable () -> Unit, second: @Composable () -
  return {
   require(account.isNotEmpty()) { localized("Elige una cuenta de origen.") }
   require(installmentMonth == null || expected != null) { localized("Elige una cuota pendiente.") }
-  require(difference == null || difference <= 0 || shortfall != null) { localized("Elige cómo manejar la diferencia de la cuota.") }
+  require(difference == null || difference <= 0 || resolution != null) { localized("Elige cómo manejar la diferencia de la cuota.") }
   val id = f.draft.request()
   F07Command.PayDebt(id, DebtPayment(id, debt.id, account, f.date(), installmentMonth,
    enteredAmount("principal", localized("principal")), enteredAmount("interest", localized("intereses")),
    enteredAmount("charges", localized("cargos")),
    if (appliesExtraPolicy) f.optionalAmount("nextInstallment", localized("nueva cuota")) else null,
    f.value("newTerm").takeIf { appliesExtraPolicy && it.isNotBlank() }?.let { f.positiveInt("newTerm", localized("nuevo plazo")) },
-   expected, shortfall))
+   expected.takeUnless { resolution == "OPEN" }, shortfall))
  }
 }
 

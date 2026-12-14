@@ -76,6 +76,23 @@ class F07UiTest {
 
  @After fun cleanup() { db.close() }
 
+ @Test fun editSharedDebtAndCollectionDay() {
+  val loan = Debt("shared", "Crédito familiar", "Deudas", Currency.USD, DebtKind.OTHER,
+   30000, "2027-01-01", "2027-02-15", 10000, 3)
+  runBlocking {
+   repo.execute(F07Command.CreateDebt("create-share", loan))
+   commitments.value = repo.snapshot(month)
+  }
+  open("f07terms", loan.id)
+  text("Día de cobro (1 a 31)", "31")
+  click("Deuda compartida")
+  text("Mi aporte (%)", "37,5")
+  save()
+  val row = runBlocking { repo.snapshot(month) }.installments.single()
+  assertEquals(3750L, row.paymentPendingMinor)
+  assertEquals("2027-02-28", row.dueDate)
+ }
+
  @Test fun t08PayInstallmentWithPrincipalAndInterestOnce() {
   open("f07debt")
   text("Nombre", "Crédito de prueba")

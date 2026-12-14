@@ -321,7 +321,11 @@ private fun JSONObject.debtStatuses(): List<DebtStatus> {
 }
 
 internal fun validateLoanEdit(previous: Debt, debt: Debt, entries: List<DebtEntry>, accounts: List<AccountEntity>) {
-    if (previous.kind != DebtKind.PERSONAL_LOAN || previous.kind != debt.kind || previous.currency != debt.currency) {
+    val paymentSettingsOnly = previous.copy(
+        contributionBps = debt.contributionBps, fixedContributionMinor = debt.fixedContributionMinor,
+        collectionDay = debt.collectionDay, installmentMinor = debt.installmentMinor,
+    ) == debt
+    if ((!paymentSettingsOnly && previous.kind != DebtKind.PERSONAL_LOAN) || previous.kind != debt.kind || previous.currency != debt.currency) {
         f07Invalid("Edit an existing loan in its original currency.")
     }
     if (entries.isNotEmpty() && (debt.openingMinor != previous.openingMinor ||
@@ -355,6 +359,10 @@ internal fun validateDebt(debt: Debt, accounts: List<AccountEntity>) {
     if (debt.installmentMinor <= 0) f07Invalid("Installment amount must be positive.")
     if (debt.finalInstallmentMinor?.let { it <= 0 } == true) f07Invalid("Final installment must be positive.")
     validateDebtCalculatorShare(debt.ownShareBasisPoints)
+    if (debt.collectionDay != null && debt.collectionDay !in 1..31) f07Invalid("Invalid collection day.")
+    if (debt.contributionBps != null && (debt.contributionBps !in 1..10000 || debt.fixedContributionMinor != null) ||
+        debt.fixedContributionMinor != null && debt.fixedContributionMinor !in 1..debt.installmentMinor ||
+        debt.contribution(debt.installmentMinor) <= 0) f07Invalid("Invalid installment contribution.")
     if (debt.intervalMonths !in 1..12) f07Invalid("Choose a valid payment frequency.")
     if (debt.remainingMonths !in 1..debtInstallmentLimit(debt.intervalMonths)) f07Invalid(DEBT_TERM_LIMIT)
     val charges = debt.installmentChargesMinor ?: 0

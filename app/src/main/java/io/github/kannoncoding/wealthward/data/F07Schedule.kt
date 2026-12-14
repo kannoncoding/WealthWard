@@ -157,6 +157,8 @@ internal fun JSONObject.debtSchedule(original: Debt, entries: List<DebtEntry>): 
                 val updated = previous.applyRevision(revision)
                 val scheduleChanged = updated != previous.copy(
                     name = updated.name, group = updated.group, suggestedAccountId = updated.suggestedAccountId,
+                    contributionBps = updated.contributionBps, fixedContributionMinor = updated.fixedContributionMinor,
+                    collectionDay = updated.collectionDay,
                 )
                 current = DebtScheduleTerms(updated, if (scheduleChanged) lastSequence else current.afterSequence)
             }
@@ -204,7 +206,8 @@ private fun debtInstallments(
         val nominal = first.plusMonths(index)
         val scheduleTerms = schedule.booked[nominal] ?: schedule.current
         val debt = scheduleTerms.debt
-        val due = PlanningMath.due(nominal, firstDate.dayOfMonth)
+        val due = PlanningMath.due(nominal, debt.collectionDay ?: firstDate.dayOfMonth)
+            .coerceAtLeast(LocalDate.parse(debt.openingDate))
         val paymentEntries = paid[nominal].orEmpty()
         val beforeMonth = entries.filter { entry ->
             val month = entry.payment?.takeIf { it.scheduledExpectedMinor != null }
@@ -261,13 +264,14 @@ private fun debtInstallments(
         } else Math.addExact(base, carry)
         val expected = if (resolvedPayment != null) {
             Math.addExact(totalPaid - resolvedPayment.totalMinor, checkNotNull(resolvedPayment.scheduledExpectedMinor))
-        } else maxOf(planned, totalPaid)
+        } else maxOf(Math.addExact(debt.contribution(planned - carry), carry), totalPaid)
         val pending = if (resolvedPayment != null) 0L else expected - totalPaid
         PlannedOccurrence(
             "${debtAccount(debt.id)}:$nominal:0", debtAccount(debt.id), 1, nominal.toString(), 0,
             current.name, current.group, PlanNature.DEBT, current.currency, due.toString(), expected, null,
             totalPaid, pending, current.suggestedAccountId, null, pending > 0 && due < today,
             paymentEntries.map { it.raw.getString("operationId") }, nominal.toString(), totalPaid,
+            shared = debt.sharedPayment, grossInstallmentMinor = planned.takeIf { debt.sharedPayment },
         )
     }
 }

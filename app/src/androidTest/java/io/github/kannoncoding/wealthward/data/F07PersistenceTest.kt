@@ -34,6 +34,38 @@ class F07PersistenceTest {
         } catch (_: DomainFailure) { }
     }
 
+    @Test fun sharedInstallmentsTrackOnlyUnpaidContributionsAfterRestore() = runBlocking {
+        inDatabase { db ->
+            val finance = FinanceRepository(db)
+            finance.cash("cash", 100_000)
+            val store = finance.commitments
+            val loan = Debt("loan", "Loan", "Fixed", Currency.CRC, DebtKind.INSTALLMENT,
+                60_000, "2027-01-01", "2027-01-15", 20_000, 3,
+                suggestedAccountId = "cash", contributionBps = 5000)
+            store.execute(F07Command.CreateDebt("open", loan))
+            suspend fun checkJanuary(expected: Long) {
+                val row = F06Repository(db).snapshot("2027-01").occurrences.single()
+                assertEquals(expected, row.paymentPendingMinor)
+                assertEquals(90_000L, finance.workspace.snapshot().accounts.single { it.id == "cash" }.balanceMinor - expected)
+                assertEquals(row, store.snapshot("2027-01").installments.single())
+            }
+            checkJanuary(10_000)
+            val payment = DebtPayment("partial", loan.id, "cash", "2027-01-10", "2027-01", 4000, 0, 0)
+            store.execute(F07Command.PayDebt("post", payment))
+            checkJanuary(6000)
+            val changed = loan.copy(collectionDay = 31, contributionBps = null, fixedContributionMinor = 7500)
+            rejects { store.execute(F07Command.EditLoan("bad", changed.copy(fixedContributionMinor = 20001))) }
+            store.execute(F07Command.EditLoan("update", changed))
+            checkJanuary(6000)
+            store.execute(F07Command.PayDebt("finish", payment.copy(id = "paid", principalMinor = 6000, scheduledExpectedMinor = 6000)))
+            finance.restoreFixture(finance.exportFixture())
+            checkJanuary(0)
+            val rows = store.snapshot("2027-03").installments
+            assertEquals(listOf(0L, 7500L, 7500L), rows.map { it.pendingMinor })
+            assertEquals(listOf("2027-01-15", "2027-02-28", "2027-03-31"), rows.map { it.dueDate })
+        }
+    }
+
     @Test fun deletingAnAccountPreservesItsHistoryAndPreventsNewPostings() = runBlocking {
         inDatabase { db ->
             val finance = FinanceRepository(db)
