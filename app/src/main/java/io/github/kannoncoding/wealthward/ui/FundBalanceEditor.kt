@@ -45,7 +45,7 @@ internal fun FundBalanceEditor(
 
     // A new account or a changed reserve must never inherit another balance's proposed total.
     var input by key(fund.id, id, current) { rememberSaveable { mutableStateOf(decimal(current)) } }
-    val total = input.trim().takeIf(totalPattern::matches)?.replace(',', '.')?.let {
+    val total = input.amountInput().takeIf(totalPattern::matches)?.replace(',', '.')?.let {
         try { BigDecimal(it).movePointRight(2).longValueExact() } catch (_: ArithmeticException) { null }
     }
     fields.input(input, localized("Nuevo total"), numeric = true,

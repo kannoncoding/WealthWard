@@ -74,7 +74,7 @@ internal fun f06Title(action:String) = mapOf("f06salary" to localized("Programar
   InfoCard("${row.group} · ${natureName(row.nature)} · ${row.currency}", localized("Presupuesto {0}\nReal pagado {1}\n{2} {3}\nDiferencia de caja {4}", money(row.budgetMinor,row.currency), money(row.actualMinor,row.currency), usage, money(row.consumptionMinor,row.currency), money(row.differenceMinor,row.currency)), 2)
   if(row.nature in setOf(PlanNature.VARIABLE_NEED,PlanNature.FREE)) {
    val remaining=BigDecimal.valueOf(row.budgetMinor,2).subtract(BigDecimal.valueOf(row.consumptionMinor,2))
-   Text(localized("Restante por consumo: {0} {1}{2}", row.currency, remaining.toPlainString(), if(remaining.signum()<0) localized(" · Exceso de presupuesto") else ""))
+   Text(localized("Restante por consumo: {0} {1}{2}", row.currency, remaining.displayMoneyNumber(), if(remaining.signum()<0) localized(" · Exceso de presupuesto") else ""))
    Text(localized("El consumo incluye compras a crédito pendientes. El restante por consumo indica lo que queda en el sobre; la diferencia de caja compara solo pagos reales."))
   }
  }
@@ -281,7 +281,7 @@ internal fun AboutConfiguration(back: () -> Unit) {
    Action(localized("Reordenar categorías"), enabled = ledger.categories.size > 1) { open("sectionCategoryOrder", "") }
    if (ledger.customCategoryOrder) Action(localized("Volver al orden alfabético"), onClick = resetCategoryOrder)
    if (ledger.categories.isEmpty()) Text(localized("Aún no hay categorías."))
-   ledger.categories.forEach { category ->
+   ledger.recentCategories().forEach { category ->
     RecordCard(category.name, "", listOf(recordAction(localized("Editar"), category.name) {
      open("editCategory", category.id)
     }, recordAction(localized("Eliminar"), category.name) {

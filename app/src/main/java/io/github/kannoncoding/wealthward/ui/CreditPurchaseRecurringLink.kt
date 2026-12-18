@@ -221,7 +221,7 @@ internal data class CreditPurchaseReceipt(
 }
 
 @Composable
-internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNewPurchase: () -> Unit, onPayPurchase: (() -> Unit)? = null) {
+internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNewPurchase: () -> Unit, onFinish: () -> Unit, onCard: () -> Unit, onAccounts: () -> Unit, onPayPurchase: (() -> Unit)? = null) {
  if (receipt != null) {
   receipt.appliedMinor?.let { applied ->
    Panel {
@@ -242,13 +242,18 @@ internal fun CreditPurchaseReceiptContent(receipt: CreditPurchaseReceipt?, onNew
   }
  }
  Text(localized("La cuenta bancaria se debita al pagar la tarjeta."), style = MaterialTheme.typography.bodyMedium)
- if (onPayPurchase != null) Action(localized("Pagar esta compra"), accent = true, onClick = onPayPurchase)
  Button(
-  onClick = onNewPurchase,
+  onClick = onFinish,
   colors = ButtonDefaults.buttonColors(
    containerColor = LocalPalette.current.classicColor(Turquoise, LocalPalette.current.accent),
    contentColor = LocalPalette.current.classicColor(androidx.compose.ui.graphics.Color(0xFF161616), LocalPalette.current.onAccent),
   ),
-  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
- ) { Text(localized("Registrar otra compra")) }
+  modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+ ) { Text(localized("Finalizar")) }
+ RecordActionGrid(buildList {
+  add(recordAction(localized("Registrar otra compra"), receipt?.cardName.orEmpty(), onClick = onNewPurchase))
+  if (onPayPurchase != null) add(recordAction(localized("Pagar esta compra"), receipt?.cardName.orEmpty(), onClick = onPayPurchase))
+  add(recordAction(localized("Volver a la tarjeta"), receipt?.cardName.orEmpty(), onClick = onCard))
+  add(recordAction(localized("Volver a Cuentas"), receipt?.cardName.orEmpty(), onClick = onAccounts))
+ })
 }

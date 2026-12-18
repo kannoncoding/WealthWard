@@ -75,10 +75,7 @@ private val calculatorTeal = Color(0xFF007E7D)
 private const val calculatorNote = "Consulta únicamente. Tu selección no registra movimientos ni modifica saldos."
 
 private fun BigInteger.calculatorNumber(): String {
-    val locale = AppLanguage.current.locale
-    val symbols = DecimalFormatSymbols.getInstance(locale).apply {
-        if (AppLanguage.current == AppLanguage.SPANISH) groupingSeparator = '.'
-    }
+    val symbols = DecimalFormatSymbols.getInstance(java.util.Locale.US)
     return DecimalFormat("#,##0.00", symbols).format(BigDecimal(this, 2))
 }
 
@@ -227,7 +224,7 @@ private val otherExpenseSaver = listSaver<List<OtherExpenseDraft>, Any>(
 private val otherCalculatorAmount = Regex("[0-9]+(?:[.,][0-9]{1,2})?")
 
 internal fun otherCalculatorMinor(amount: String): BigInteger? {
-    val value = amount.trim()
+    val value = amount.amountInput()
     if (!otherCalculatorAmount.matches(value)) return null
     return BigDecimal(value.replace(',', '.')).movePointRight(2).toBigIntegerExact()
         .takeIf { it.signum() > 0 }

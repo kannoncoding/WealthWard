@@ -596,6 +596,8 @@ internal val englishCatalog = mapOf(
     "Confirmación de salario" to "Salary confirmation",
     "¿Recibiste este salario programado para el {0}?" to "Did you receive the salary scheduled for {0}?",
     "En la cuenta: {0}" to "To the account: {0}",
+    "Finalizar" to "Finish",
+    "Si cancelás, no volveremos a preguntar por este pago. Podés registrarlo en Ingresos Fijos." to "If you cancel, we won’t ask again about this payment. You can record it under Fixed Income.",
     "Ahora no" to "Not now",
     "Confirmar ingreso" to "Confirm receipt",
     "Ingreso de salario" to "Salary income",

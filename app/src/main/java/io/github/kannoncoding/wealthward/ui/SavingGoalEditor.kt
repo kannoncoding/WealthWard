@@ -156,7 +156,7 @@ internal fun SavingGoalEditor(
         monthlyDraft = monthly
         monthlyPicker = true
     }) {
-        Text(monthly.toBigDecimalOrNull()?.let { ledgerAmount(it, currency) } ?: localized("Sin definir"),
+        Text(monthly.amountInput().toBigDecimalOrNull()?.let { ledgerAmount(it, currency) } ?: localized("Sin definir"),
             style = MaterialTheme.typography.titleMedium)
     }
     if (monthlyPicker) {
@@ -176,7 +176,7 @@ internal fun SavingGoalEditor(
             }
         }, confirmButton = {
             TextButton(onClick = {
-                val amount = monthlyDraft.toBigDecimalOrNull()
+                val amount = monthlyDraft.amountInput().toBigDecimalOrNull()
                 val valid = amount?.let { runCatching { it.movePointRight(2).longValueExact() }.getOrNull() }?.let { it >= 0 } == true
                 if (valid) {
                     fields.draft.set("monthly", monthlyDraft)

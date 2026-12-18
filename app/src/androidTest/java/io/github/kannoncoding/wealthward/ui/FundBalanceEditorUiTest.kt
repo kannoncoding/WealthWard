@@ -123,7 +123,7 @@ class FundBalanceEditorUiTest {
         }
         total().performTextReplacement("70,50")
         ui.onNodeWithText(localized("Se liberan")).assertExists()
-        ui.onNodeWithText("₡\u00a029,50").assertExists()
+        ui.onNodeWithText("₡\u00a029.50").assertExists()
         save().assertIsEnabled()
         ui.onNodeWithText(localized("Cancelar")).performScrollTo().performClick()
         ui.runOnIdle { assertTrue(cancelled); assertNull(submitted) }

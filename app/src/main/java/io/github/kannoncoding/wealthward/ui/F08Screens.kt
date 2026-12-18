@@ -238,8 +238,8 @@ private enum class ProjectionSection(val title: String) {
   val cutoff = runCatching { LocalDate.parse(date) }.getOrNull()
   val rate = value.replace(',', '.').trim().toBigDecimalOrNull()
   val rateAt = runCatching { LocalDate.parse(rateDate) }.getOrNull()
-  val cushion = runCatching { Money.parse(buffer.trim().replace(',', '.').ifBlank { "0" }, currency).minor }.getOrNull()
-  val threshold = runCatching { Money.parse(green.trim().replace(',', '.'), currency).minor }.getOrNull()
+  val cushion = runCatching { Money.parse(buffer.amountInput().replace(',', '.').ifBlank { "0" }, currency).minor }.getOrNull()
+  val threshold = runCatching { Money.parse(green.amountInput().replace(',', '.'), currency).minor }.getOrNull()
   error = when {
    cutoff == null -> localized("Indica una fecha de corte válida.")
    cutoff > LocalDate.now(BusinessTime.zone) -> localized("El corte debe ser de hoy o anterior.")
@@ -290,7 +290,7 @@ private fun List<Money>.displayByCurrency(): String = groupBy { it.currency }.en
  val initialFlow = (initialEntries + initialUses).map { it.currency }.distinct().joinToString(" · ") { currency ->
   val inflow = initialEntries.filter { it.currency == currency }.sumOf { it.decimal() }
   val outflow = initialUses.filter { it.currency == currency }.sumOf { it.decimal() }
-  "$currency ${(inflow - outflow).toPlainString()}"
+  "$currency ${(inflow - outflow).displayMoneyNumber()}"
  }.ifEmpty { "—" }
  InfoCard(localized("Presupuesto inicial · {0}", result.input.month), listOfNotNull(
   initialNote,
@@ -562,7 +562,7 @@ private val projectionComponentNames get() = mapOf(
  }
  Action(localized("Calcular escenario")) {
   fun amount(raw: String): Long? = runCatching {
-   Money.parse(raw.trim().replace(',', '.').ifBlank { "0" }, currency).minor.takeIf { it >= 0 }
+   Money.parse(raw.amountInput().replace(',', '.').ifBlank { "0" }, currency).minor.takeIf { it >= 0 }
   }.getOrNull()
   val spending = amount(spend)
   val contribution = amount(saving)

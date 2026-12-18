@@ -92,10 +92,7 @@ internal fun compactAmount(value: BigDecimal, currency: Currency, accountBalance
     ledgerAmount(value, currency, accountBalance, shortDollar = true)
 
 internal fun ledgerAmount(value: BigDecimal, currency: Currency, accountBalance: Boolean = false, shortDollar: Boolean = false): String {
-    val language = AppLanguage.current
-    val symbols = DecimalFormatSymbols.getInstance(language.locale).apply {
-        if (language == AppLanguage.SPANISH) groupingSeparator = ' '
-    }
+    val symbols = DecimalFormatSymbols.getInstance(Locale.US)
     val amount = DecimalFormat("#,##0", symbols).apply {
         maximumFractionDigits = 2
         minimumFractionDigits = if ((accountBalance && currency == Currency.USD) || value.stripTrailingZeros().scale() > 0) 2 else 0
@@ -140,4 +137,14 @@ internal fun LanguageSettings(context: Context) {
             }
         }
     }
+}
+
+internal fun BigDecimal.displayMoneyNumber(): String =
+    DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.US)).format(this)
+
+private val groupedAmount = Regex("""-?[0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]{1,2})?""")
+
+internal fun String.amountInput(): String {
+    val raw = trim().replace('−', '-')
+    return if (groupedAmount.matches(raw)) raw.replace(",", "") else raw
 }

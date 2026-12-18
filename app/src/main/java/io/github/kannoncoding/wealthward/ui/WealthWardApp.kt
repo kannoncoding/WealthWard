@@ -39,10 +39,10 @@ import java.time.YearMonth
 import java.util.UUID
 
 private val Tabs get() = listOf(localized("Resumen"), localized("Movimientos"), localized("Finanzas"), localized("Config"))
-internal fun money(minor: Long, currency: Currency) = "${currency.name} ${BigDecimal.valueOf(minor, 2).toPlainString()}"
+internal fun money(minor: Long, currency: Currency) = "${currency.name} ${BigDecimal.valueOf(minor, 2).displayMoneyNumber()}"
 internal fun decimal(minor: Long) = BigDecimal.valueOf(minor, 2).toPlainString()
-internal fun total(values: Iterable<Long>) = values.fold(BigDecimal.ZERO) { sum, value -> sum.add(BigDecimal.valueOf(value, 2)) }.toPlainString()
-internal fun debt(minor: Long) = BigDecimal.valueOf(minor, 2).negate().toPlainString()
+internal fun total(values: Iterable<Long>) = values.fold(BigDecimal.ZERO) { sum, value -> sum.add(BigDecimal.valueOf(value, 2)) }.displayMoneyNumber()
+internal fun debt(minor: Long) = BigDecimal.valueOf(minor, 2).negate().displayMoneyNumber()
 internal fun purchaseRemainder(operation: OperationDetail): BigDecimal = BigDecimal.valueOf(operation.expenseMinor, 2).subtract(BigDecimal.valueOf(operation.refundedMinor, 2)).subtract(BigDecimal.valueOf(operation.settledMinor, 2))
 internal fun today() = LocalDate.now(BusinessTime.zone).toString()
 internal fun newId() = UUID.randomUUID().toString()
@@ -304,17 +304,24 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
   fun openSummaryRoute(action: String, id: String) {
    if (action == "canonicalAccountDetail") showAccounts(id) else open(action, id)
   }
+  val salaryNotices = remember(context) { context.getSharedPreferences("salary-notices", 0) }
   val dueSalary = if (ready && screen.isEmpty()) {
    plan.occurrences.asSequence().filter {
-    it.templateId == "salary" && it.id !in deferredSalaries && it.paymentPendingMinor > 0 && it.dueDate <= currentDay.toString()
+    it.templateId == "salary" && it.id !in deferredSalaries && it.paymentPendingMinor > 0 && it.dueDate <= currentDay.toString() &&
+     !salaryNotices.getBoolean(it.salaryNoticeKey(), false)
    }.minByOrNull { it.dueDate }
   } else null
   dueSalary?.let { salary ->
+   fun dismissSalary() {
+    salaryNotices.edit().putBoolean(salary.salaryNoticeKey(), true).apply()
+    deferredSalaries = ArrayList(deferredSalaries + salary.id)
+    salaryError = ""
+   }
    val eligible = snapshot.accounts.filter { !it.archived && it.kind == "CASH" && it.currency == salary.currency }
    val account = eligible.firstOrNull { it.id == salary.suggestedAccountId }
    var receivedAmount by rememberSaveable(salary.id, salary.paymentPendingMinor) { mutableStateOf(decimal(salary.paymentPendingMinor)) }
    AlertDialog(
-    onDismissRequest = { if (!salarySaving) { deferredSalaries = ArrayList(deferredSalaries + salary.id); salaryError = "" } },
+    onDismissRequest = { if (!salarySaving) { dismissSalary() } },
     title = { Text(localized("Confirmación de salario")) },
     text = {
      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -330,10 +337,11 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       )
       if (account != null) Text(localized("En la cuenta: {0}", account.name))
       else if (eligible.isEmpty()) Text(localized("Crea una cuenta de recepción en {0}.", salary.currency))
+      Text(localized("Si cancelás, no volveremos a preguntar por este pago. Podés registrarlo en Ingresos Fijos."), style = MaterialTheme.typography.bodySmall)
       if (salaryError.isNotEmpty()) Text(salaryError, color = MaterialTheme.colorScheme.error)
      }
     },
-    dismissButton = { TextButton(enabled = !salarySaving, onClick = { deferredSalaries = ArrayList(deferredSalaries + salary.id); salaryError = "" }) { Text(localized("Ahora no")) } },
+    dismissButton = { TextButton(enabled = !salarySaving, onClick = { dismissSalary() }) { Text(localized("Cancelar")) } },
     confirmButton = {
      if (account == null) {
       CompactRecordAction(localized(if (eligible.isEmpty()) "Crear cuenta" else "Elegir cuenta de recepción")) {
@@ -345,7 +353,7 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
       salaryError = ""
       scope.launch {
        try {
-        val parsed = parseFxDecimal(receivedAmount)
+        val parsed = parseFxDecimal(receivedAmount.amountInput())
         require(parsed != null && parsed.scale() <= 2) { localized("Ingresa un importe positivo con hasta dos decimales.") }
         val receivedMinor = parsed.movePointRight(2).longValueExact()
         require(receivedMinor > 0) { localized("Ingresa un importe positivo con hasta dos decimales.") }
@@ -791,11 +799,18 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
        CreditPurchaseReceiptContent(creditPurchaseReceipt, onNewPurchase = {
         previousPage()
         open("credit", cardId)
-       }, onPayPurchase = if (purchase != null && !purchase.voided && purchaseRemainder(purchase).signum() > 0) {
+       }, onFinish = {
+        backStack = arrayListOf()
+        selected = 0
+        screen = ""
+        subject = ""
+        accountId = ""
+        filter = ""
+        failure = ""
+        success = ""
+       }, onCard = { showAccounts(cardId) }, onAccounts = { showAccounts() }, onPayPurchase = if (purchase != null && !purchase.voided && purchaseRemainder(purchase).signum() > 0) {
         { open("purchasePayment", purchase.id) }
        } else null)
-       Action(localized("Volver a la tarjeta")) { showAccounts(cardId) }
-       Action(localized("Volver a Cuentas")) { showAccounts() }
       } else if (screen == "purchasePayment") {
        val purchase = snapshot.operations.firstOrNull { it.id == subject }
        PurchasePaymentReview(purchase, snapshot, drafts, busy, { failure = it }, ::submit,
@@ -1115,19 +1130,19 @@ internal class Drafts(val values: MutableMap<String, String>, private val persis
      val assigned = pendingOutsideReserves(account, bills)
      val unassigned = BigDecimal.valueOf(account.unassignedMinor, 2) - assigned
      Text(localized("Reservado para Ahorros ") + money(account.reservedMinor, account.currency))
-     if (assigned.signum() > 0) Text(localized("Asignado a gastos y apps ") + account.currency + " " + assigned.toPlainString())
-     Text(localized("Sin Asignar - Sobrante ") + account.currency + " " + unassigned.toPlainString())
+     if (assigned.signum() > 0) Text(localized("Asignado a gastos y apps ") + account.currency + " " + assigned.displayMoneyNumber())
+     Text(localized("Sin Asignar - Sobrante ") + account.currency + " " + unassigned.displayMoneyNumber())
     } else if (detailed) {
      val creditAvailable = BigDecimal.valueOf(account.creditLimitMinor, 2)
       .add(BigDecimal.valueOf(account.balanceMinor, 2))
       .subtract(BigDecimal.valueOf(account.heldMinor, 2))
      Text(localized("Límite {0} · No es dinero propio", money(account.creditLimitMinor, account.currency)))
-     Text(localized("Crédito disponible tras retenciones {0} {1}", account.currency, creditAvailable.toPlainString()))
+     Text(localized("Crédito disponible tras retenciones {0} {1}", account.currency, creditAvailable.displayMoneyNumber()))
     }
     if (detailed) Text(localized("Retenciones pendientes {0}", money(account.heldMinor, account.currency)))
     if (detailed && account.kind != "LIABILITY") {
      val available = BigDecimal.valueOf(account.balanceMinor, 2).subtract(BigDecimal.valueOf(account.heldMinor, 2))
-     Text(localized("Disponible tras retenciones {0} {1}", account.currency, available.toPlainString()))
+     Text(localized("Disponible tras retenciones {0} {1}", account.currency, available.displayMoneyNumber()))
     }
    }
   }
@@ -1339,3 +1354,6 @@ internal fun comparisonLabel(code: String): String = when (code) {
  "PROVISIONAL" -> localized("Provisional")
  else -> code
 }
+
+
+internal fun PlannedOccurrence.salaryNoticeKey() = "dismissed/$salaryRevisionId/$id/$dueDate"

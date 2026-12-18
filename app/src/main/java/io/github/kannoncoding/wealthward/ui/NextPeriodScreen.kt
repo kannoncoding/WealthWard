@@ -412,9 +412,7 @@ private fun displayDate(date: String): String = LocalDate.parse(date).format(
 private fun advanceMoney(amount: Long, currency: Currency): String = advanceMoney(BigInteger.valueOf(amount), currency)
 
 private fun advanceMoney(amount: BigInteger, currency: Currency): String {
-    val symbols = DecimalFormatSymbols.getInstance(AppLanguage.current.locale).apply {
-        if(AppLanguage.current == AppLanguage.SPANISH) groupingSeparator = '.'
-    }
+    val symbols = DecimalFormatSymbols.getInstance(java.util.Locale.US)
     return currency.name + " " + DecimalFormat("#,##0.##", symbols).format(BigDecimal(amount, 2))
 }
 

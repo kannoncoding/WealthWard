@@ -240,7 +240,7 @@ internal fun FullCardPaymentScreen(
                     Spacer(Modifier.height(21.dp))
                     PaymentValue(localized("Pago vinculado"), money(expectedDebt, currency))
                     PaymentValue(localized("Saldo deudor"), money(due, currency), if (due > 0) cardDebt else cardInk)
-                    PaymentValue(localized("Crédito disponible"), "${currency.name} ${BigDecimal.valueOf(card.creditLimitMinor, 2).add(BigDecimal.valueOf(card.balanceMinor, 2)).subtract(BigDecimal.valueOf(card.heldMinor, 2)).toPlainString()}")
+                    PaymentValue(localized("Crédito disponible"), "${currency.name} ${BigDecimal.valueOf(card.creditLimitMinor, 2).add(BigDecimal.valueOf(card.balanceMinor, 2)).subtract(BigDecimal.valueOf(card.heldMinor, 2)).displayMoneyNumber()}")
                 }
                 Spacer(Modifier.height(27.dp))
                 PaymentButton(localized("Volver a Cuentas"), returnToAccounts, Modifier.fillMaxWidth())
@@ -249,7 +249,7 @@ internal fun FullCardPaymentScreen(
     }
 }
 
-private fun negativeMoney(minor: Long, currency: String) = "$currency ${BigDecimal.valueOf(minor, 2).negate().toPlainString()}"
+private fun negativeMoney(minor: Long, currency: String) = "$currency ${BigDecimal.valueOf(minor, 2).negate().displayMoneyNumber()}"
 
 @Composable
 private fun DebtBalance(card: AccountDetail, due: Long) {

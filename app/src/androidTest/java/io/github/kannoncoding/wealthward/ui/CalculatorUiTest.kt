@@ -83,14 +83,14 @@ class CalculatorUiTest {
         val visa = ui.onNodeWithText("Visa CRC")
 
         visa.assertIsOff().performClick().assertIsOn()
-        ui.onNodeWithText("150,00").assertIsDisplayed()
+        ui.onNodeWithText("150.00").assertIsDisplayed()
         ui.onNodeWithContentDescription("Seleccionar todo · Deudas y Préstamos").performClick()
-        ui.onNodeWithText("185,00").assertIsDisplayed()
-        ui.onNodeWithText("75,00").assertIsDisplayed()
+        ui.onNodeWithText("185.00").assertIsDisplayed()
+        ui.onNodeWithText("75.00").assertIsDisplayed()
 
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Saldo pendiente"))
         ui.onNodeWithText("Saldo pendiente").performClick().assertIsSelected()
-        ui.onNodeWithText("430,00").assertIsDisplayed()
+        ui.onNodeWithText("430.00").assertIsDisplayed()
 
         ui.onNodeWithText("Limpiar selección").performClick()
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Visa CRC"))
@@ -101,11 +101,11 @@ class CalculatorUiTest {
         show(CalculatorMode.ALL, dark = true)
 
         ui.onNodeWithContentDescription("Seleccionar todo · Todas las categorías").performClick()
-        ui.onNodeWithText("195,00").assertIsDisplayed()
-        ui.onNodeWithText("75,00").assertIsDisplayed()
+        ui.onNodeWithText("195.00").assertIsDisplayed()
+        ui.onNodeWithText("75.00").assertIsDisplayed()
         ui.onNodeWithContentDescription("Deseleccionar todo · Deudas y Préstamos").performClick()
-        ui.onNodeWithText("10,00").assertIsDisplayed()
-        ui.onNodeWithText("0,00").assertIsDisplayed()
+        ui.onNodeWithText("10.00").assertIsDisplayed()
+        ui.onNodeWithText("0.00").assertIsDisplayed()
         ui.onNodeWithText("Visa CRC").assertIsOff()
     }
 
@@ -164,7 +164,7 @@ class CalculatorUiTest {
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Finalizar lista"))
         ui.onNodeWithText("Finalizar lista").performClick()
 
-        ui.onNodeWithText("US$\u00a019,75").assertIsDisplayed()
+        ui.onNodeWithText("US$\u00a019.75").assertIsDisplayed()
         ui.onNodeWithText("2 de 2 incluidos").assertIsDisplayed()
         ui.onNodeWithText("Transporte").assertIsOn()
         ui.onNodeWithText("Comida").assertIsOn().performClick().assertIsOff()

@@ -450,8 +450,7 @@ private val debtDestructiveInk: Color
  @Composable get() = LocalPalette.current.classicColor(Color.White, LocalPalette.current.red.text)
 
 private fun debtReviewMoney(minor: Long, currency: Currency): String {
- val symbols = DecimalFormatSymbols.getInstance(AppLanguage.current.locale)
- if (AppLanguage.current == AppLanguage.SPANISH) symbols.groupingSeparator = '.'
+ val symbols = DecimalFormatSymbols.getInstance(java.util.Locale.US)
  return "${currency.name} ${DecimalFormat("#,##0.##", symbols).format(BigDecimal.valueOf(minor, 2))}"
 }
 

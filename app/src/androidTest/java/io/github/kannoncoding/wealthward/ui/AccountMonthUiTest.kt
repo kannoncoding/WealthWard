@@ -235,16 +235,16 @@ class AccountMonthUiTest {
         ui.onNodeWithContentDescription("Seleccionar todo · Ahorros").performClick()
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Meta deseada"))
         ui.onNodeWithText("Meta deseada").performClick()
-        ui.onNodeWithText("330.000,00").assertIsDisplayed()
-        ui.onNodeWithText("12,99").assertIsDisplayed()
+        ui.onNodeWithText("330,000.00").assertIsDisplayed()
+        ui.onNodeWithText("12.99").assertIsDisplayed()
         org.junit.Assert.assertEquals(top, total.getUnclippedBoundsInRoot().top)
         ui.onNodeWithContentDescription("Ver Oscuro").performClick()
-        ui.onNodeWithText("330.000,00").assertIsDisplayed()
+        ui.onNodeWithText("330,000.00").assertIsDisplayed()
         ui.onNode(hasScrollAction()).performScrollToNode(hasText("Gastos y Suscripciones"))
         ui.onNodeWithContentDescription("Deseleccionar todo · Gastos y Suscripciones").performClick()
-        ui.onNodeWithText("100.000,00").assertIsDisplayed()
+        ui.onNodeWithText("100,000.00").assertIsDisplayed()
         ui.onNodeWithText("Limpiar selección").performClick()
-        ui.onAllNodes(hasText("0,00")).assertCountEquals(2)
+        ui.onAllNodes(hasText("0.00")).assertCountEquals(2)
     }
 
     @Test fun financeHubOpensEachModuleInTheRequestedOrder() {

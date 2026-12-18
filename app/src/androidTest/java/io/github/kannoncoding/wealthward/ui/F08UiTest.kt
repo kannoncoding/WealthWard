@@ -55,6 +55,39 @@ class F08UiTest {
   greenMargin = Money(30_000, crc), target = Money(100_000, crc), planVersion = 1,
  )
 
+ @Test fun salaryDismissalIsLimitedToOnePayday() {
+  val salary = occurrence.copy(templateId = "salary", salaryRevisionId = "revision-1", nature = PlanNature.INCOME)
+  val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+  val preferences = context.getSharedPreferences("test-salary-notices", 0)
+  try {
+   preferences.edit().putBoolean(salary.salaryNoticeKey(), true).commit()
+   val saved = context.getSharedPreferences("test-salary-notices", 0)
+   assertTrue(saved.getBoolean(salary.copy().salaryNoticeKey(), false))
+   assertTrue(!saved.getBoolean(salary.copy(dueDate = "2026-11-15").salaryNoticeKey(), false))
+   assertTrue(!saved.getBoolean(salary.copy(id = "other").salaryNoticeKey(), false))
+  } finally {
+   preferences.edit().remove(salary.salaryNoticeKey()).commit()
+  }
+ }
+
+ @Test fun purchaseReceiptAndUsAmounts() {
+  var finished = false
+  assertEquals("1325800.50", "1,325,800.50".amountInput())
+  assertEquals("₡\u00a01,325,800.50", ledgerAmount(java.math.BigDecimal("1325800.50"), crc))
+  assertEquals(java.math.BigInteger("132580050"), otherCalculatorMinor("1,325,800.50"))
+  assertEquals(null, otherCalculatorMinor("1,32,580.50"))
+  ui.setContent {
+   MaterialTheme {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+     CreditPurchaseReceiptContent(CreditPurchaseReceipt("Visa", crc, 132580050, null, null, null, null),
+      onNewPurchase = {}, onFinish = { finished = true }, onCard = {}, onAccounts = {}, onPayPurchase = {})
+    }
+   }
+  }
+  ui.onNodeWithText("Finalizar").performScrollTo().performClick()
+  ui.runOnIdle { assertTrue(finished) }
+ }
+
  @Test fun positiveForecastShowsEarlierAccountDeficitAndSource() {
   show()
   ui.onNodeWithText("Avance hacia la meta 110.00 %", substring = true).performScrollTo().assertIsDisplayed()
@@ -75,7 +108,7 @@ class F08UiTest {
   ui.waitUntil(timeoutMillis = 5_000) {
    ui.onAllNodesWithText("Remanente simulado con signo CRC 950.00").fetchSemanticsNodes().isNotEmpty()
   }
-  ui.onNodeWithText("Remanente original con signo CRC 1100.00").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Remanente original con signo CRC 1,100.00").performScrollTo().assertIsDisplayed()
   click("Restablecer escenario")
   ui.onNodeWithText("Resultado simulado").assertDoesNotExist()
  }
@@ -260,7 +293,7 @@ class F08UiTest {
    .forEach { ui.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
   ui.onAllNodesWithText("−₡\u00a0120").assertCountEquals(2)
   ui.onAllNodesWithText("−₡\u00a015").assertCountEquals(2)
-  ui.onAllNodesWithText("−\$\u00a025,00").assertCountEquals(2)
+  ui.onAllNodesWithText("−\$\u00a025.00").assertCountEquals(2)
   ui.onNodeWithText("Nombre anterior").assertDoesNotExist()
   ui.onNodeWithText("Aporte completo").assertDoesNotExist()
   bills[0].performScrollTo().performClick()
